@@ -13,9 +13,10 @@ import { useModalDraft } from '@/hooks/useModalDraft';
 import type { Release } from '@/types';
 import { OaArchiveDirectoryPicker } from './OaArchiveDirectoryPicker';
 
-const fields: { key: Exclude<keyof ArchiveForm, 'applyCount' | 'soft_number'>; label: string; group?: string; required?: boolean; multiline?: boolean; note?: string }[] = [
+const fields: { key: Exclude<keyof ArchiveForm, 'applyCount'>; label: string; group?: string; required?: boolean; multiline?: boolean; note?: string }[] = [
   { key: 'docCreator', label: '申请人', group: '申请信息', required: true, note: '选择系统用户或填写 OA 登录名' },
   { key: 'soft_name', label: '软件名称', required: true },
+  { key: 'soft_number', label: '软件编号', note: '可填写已有软件编号，留空由 OA 申请新号' },
   { key: 'soft_version', label: '软件版本', required: true },
   { key: 'developer', label: '接收人', required: true, note: '选择系统用户或填写 OA 登录名' },
   { key: 'soft_source', label: '软件来源' },
@@ -25,14 +26,9 @@ const fields: { key: Exclude<keyof ArchiveForm, 'applyCount' | 'soft_number'>; l
   { key: 'edit_reason', label: '变更原因', multiline: true },
   { key: 'other_description', label: '其他说明', multiline: true },
 ];
-const historyFields = [...fields, { key: 'soft_number' as const, label: '软件编号' }];
 
 const confirmationText = { '': '首次申请', reapply: '显式再次申请', retry: '失败后主动重试', checked_no_order: '已核对 OA 未建单后重试' };
 const statusText = { sending: '发送中', success: '已发起归档', failure: 'OA 返回失败', unknown: '结果未确认' };
-
-function getRequestSoftwareNumber(previous?: ArchiveApplication) {
-  return previous && ['failure', 'unknown'].includes(previous.status) ? previous.form.soft_number || '' : '';
-}
 
 async function copyResponseText(text: string) {
   try {
@@ -90,6 +86,10 @@ function OaResponseDetails({ application }: { application: ArchiveApplication })
   </div>;
 }
 
+function archiveDraftKey(releaseId: string, selection?: ArchiveSelection) {
+  return `${releaseId}:${selection?.scope || 'file'}:${selection?.task_id}:${selection?.path || selection?.artifact_id}`;
+}
+
 /** 目录申请和项目内历史共用发布详情，未提交草稿仅在本页内保存。 */
 export function OaArchivePreparationPanel({ release, active = true, actionTarget }: { release: Release; active?: boolean; actionTarget?: HTMLElement | null }) {
   const user = useAuthStore(state => state.user);
@@ -99,7 +99,7 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
     || (release.publisher === user?.id && ['developer', 'tester'].includes(role));
   const [selectOpen, setSelectOpen] = useState(false);
   const [prepared, setPrepared] = useState<ArchivePreparation>();
-  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setFormOpen] = useState(false);
   const [form] = Form.useForm<ArchiveForm>();
   const [viewing, setViewing] = useState<ArchiveApplication>();
   const [confirmingFailure, setConfirmingFailure] = useState<ArchiveApplication>();
@@ -111,7 +111,7 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
   const [confirmation, setConfirmation] = useState<{ previous: ArchiveApplication; values: ArchiveForm; count: number }>();
   const [checkedNoOrder, setCheckedNoOrder] = useState(false);
   const [uncertain, setUncertain] = useState<Record<string, string>>({});
-  const identity = `${release.id}:${prepared?.selection.scope || 'file'}:${prepared?.selection.task_id}:${prepared?.selection.path || prepared?.selection.artifact_id}`;
+  const identity = archiveDraftKey(release.id, prepared?.selection);
 
   const records = useQuery({ queryKey: ['oa-archive-records', release.id], queryFn: () => oaArchiveApi.records(release.id), enabled: active,
     refetchInterval: query => query.state.data?.some(item => item.status === 'sending') ? 2000 : false });
@@ -125,7 +125,10 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
   });
   const existing = records.data?.filter(item => item.source.task_id === prepared?.selection.task_id && item.source.path === prepared?.selection.path && (item.source.scope || 'file') === (prepared?.selection.scope || 'file')) || [];
   const latest = existing[0];
-  const uncertainKey = uncertain[identity] && !existing.some(item => item.submission_id === uncertain[identity]);
+  const pendingId = uncertain[identity];
+  const reconciled = pendingId ? existing.find(item => item.submission_id === pendingId) : undefined;
+  const uncertainKey = pendingId && (!reconciled || reconciled.status === 'sending');
+  const formOpen = editing && reconciled?.status !== 'success';
   const draft = useModalDraft(formOpen && !!prepared, identity,
     () => latest && ['failure', 'unknown'].includes(latest.status) ? latest.form : prepared!.form);
   const [search, setSearch] = useState('');
@@ -144,24 +147,41 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
     || softwareNames.isError || !softwareOptions.length;
   const prepare = useMutation({
     mutationFn: (selection: ArchiveSelection) => oaArchiveApi.prepare(release.id, selection),
-    onSuccess: async data => { await records.refetch(); setSubmissionError(undefined); setPrepared(data); setSelectOpen(false); setFormOpen(true); },
+    onSuccess: async data => {
+      const history = await records.refetch();
+      const key = archiveDraftKey(release.id, data.selection);
+      const submissionId = uncertain[key];
+      const record = submissionId && history.data?.find(item => item.submission_id === submissionId);
+      if (record && record.status !== 'sending') {
+        if (record.status === 'success') draft.clear(key);
+        setUncertain(current => {
+          const pending = { ...current };
+          delete pending[key];
+          return pending;
+        });
+      }
+      setSubmissionError(undefined);
+      setPrepared(data);
+      setSelectOpen(false);
+      setFormOpen(true);
+    },
   });
   const validate = useMutation({
     mutationFn: ({ soft_name, ...values }: ArchiveForm) => oaArchiveApi.prepare(release.id, prepared!.selection, {
       ...values,
       ...(!softwareSelectionDisabled && isListedSoftwareName(soft_name) ? { soft_name } : {}),
       applyCount: 1,
-      soft_number: getRequestSoftwareNumber(latest),
+      soft_number: values.soft_number?.trim() || '',
     }),
   });
   const submit = useMutation({
     mutationFn: ({ values, previous, submissionId }: { values: ArchiveForm; previous?: ArchiveApplication; submissionId: string }) => {
       const reason: ArchiveConfirmation = previous?.status === 'unknown' ? 'checked_no_order' : previous?.status === 'failure' ? 'retry' : 'reapply';
-      return oaArchiveApi.submit(release.id, prepared!.selection, { ...values, applyCount: 1, soft_number: getRequestSoftwareNumber(previous) }, submissionId,
+      return oaArchiveApi.submit(release.id, prepared!.selection, { ...values, applyCount: 1, soft_number: values.soft_number?.trim() || '' }, submissionId,
         previous ? { previous_id: previous.id, confirmation: reason } : undefined);
     },
     onSuccess: result => {
-      if (result.status === 'success') { draft.clear(); setFormOpen(false); }
+      if (result.status === 'success') { draft.clear(identity); setFormOpen(false); }
       void records.refetch();
     },
     onError: (error, variables) => {
@@ -188,7 +208,7 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
     }
   }
   async function send() {
-    if (inFlight.current || softwareSelectionDisabled) return;
+    if (inFlight.current || softwareSelectionDisabled || uncertainKey) return;
     inFlight.current = true;
     setChecking(true);
     setSubmissionError(undefined);
@@ -198,7 +218,7 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
       const current = await records.refetch();
       if (current.error) return;
       const history = current.data?.filter(item => item.source.task_id === prepared?.selection.task_id && item.source.path === prepared?.selection.path && (item.source.scope || 'file') === (prepared?.selection.scope || 'file')) || [];
-      if (history[0]?.status === 'sending' || (uncertain[identity] && !history.some(item => item.submission_id === uncertain[identity]))) return;
+      if (history[0]?.status === 'sending') return;
       if (history[0]) { setCheckedNoOrder(false); setConfirmation({ previous: history[0], values, count: history.length }); }
       else { dispatched = dispatch(values); }
     } catch (error) {
@@ -211,7 +231,7 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
     if (formOpen && draft.value) { form.resetFields(); form.setFieldsValue(draft.value); }
   }, [formOpen, draft.value, form]);
   const userOptions = (users.data?.results || []).map(item => ({ value: item.username, label: `${item.nickname || item.username}（${item.username}）` }));
-  const confirmedSoftwareNumber = getRequestSoftwareNumber(confirmation?.previous);
+  const confirmedSoftwareNumber = confirmation?.values.soft_number?.trim();
   const currentResult = latest && latest.created_at > (submit.data?.created_at ?? '') ? latest : submit.data ?? latest;
   const unresolvedResult = !submit.isPending && currentResult && ['failure', 'unknown'].includes(currentResult.status)
     ? currentResult : undefined;
@@ -322,7 +342,7 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
         <PermissionAlert error={submissionError} errorTitle="尚未提交 OA 归档" />
         <p>该目录已有 {confirmation.count} 次申请。最新结果：{statusText[confirmation.previous.status]}；实际操作者：{confirmation.previous.operator.username}；提交时间：{new Date(confirmation.previous.created_at).toLocaleString()}。</p>
         <p className="whitespace-pre-wrap break-words">{confirmation.previous.message}</p>
-        <p>本次会重新向 OA 发送并新增一条记录，所有历史保留。{confirmedSoftwareNumber ? `本次沿用此前申请指定的软件编号：${confirmedSoftwareNumber}。` : '软件编号由 OA 重新申请，不沿用此前生成的编号。'}</p>
+        <p>本次会重新向 OA 发送并新增一条记录，所有历史保留。{confirmedSoftwareNumber ? `本次使用指定的软件编号：${confirmedSoftwareNumber}。` : '软件编号由 OA 重新申请，不沿用此前生成的编号。'}</p>
         {confirmation.previous.status === 'unknown' ? <><Alert type="warning" showIcon title="OA 可能已经建单，请先人工核对；重复提交可能产生重复单据。系统不会自动查询或重发。" /><Checkbox checked={checkedNoOrder} onChange={event => setCheckedNoOrder(event.target.checked)}>我已核对 OA，确认此前申请未建单</Checkbox></>
           : confirmation.previous.status === 'failure' ? <Alert type="warning" title="OA 返回失败不保证没有外部副作用，请核对后主动重试。" /> : <Alert type="warning" title="该目录已有已发起归档的记录，请确认仍需再次办理。" />}
       </div>}
@@ -350,7 +370,7 @@ export function OaArchivePreparationPanel({ release, active = true, actionTarget
         <p>{confirmationText[viewing.confirmation || '']}{viewing.previous_id && ` · 前次申请：${viewing.previous_id}`}</p>
         {viewing.no_order_confirmation && <p className="whitespace-pre-wrap break-words">已核对未建单 · {viewing.no_order_confirmation.operator.username} · {new Date(viewing.no_order_confirmation.confirmed_at).toLocaleString()}<br />核对依据：{viewing.no_order_confirmation.evidence}</p>}
         <p>发送时间：{new Date(viewing.created_at).toLocaleString()}</p>
-        <table aria-label="已提交归档资料" className="w-full table-fixed border-collapse"><tbody>{historyFields.map(field => <tr key={field.key} className="border-b border-slate-200"><th scope="row" className="w-24 bg-slate-50 p-2 text-left align-top">{field.label}</th><td className="whitespace-pre-wrap break-words p-2">{viewing.form[field.key] || '—'}</td></tr>)}</tbody></table>
+        <table aria-label="已提交归档资料" className="w-full table-fixed border-collapse"><tbody>{fields.map(field => <tr key={field.key} className="border-b border-slate-200"><th scope="row" className="w-24 bg-slate-50 p-2 text-left align-top">{field.label}</th><td className="whitespace-pre-wrap break-words p-2">{viewing.form[field.key] || '—'}</td></tr>)}</tbody></table>
         {viewing.source.kind === 'svn' && <p>{viewing.source.supplemented ? '从 SVN 补录' : viewing.source.scope === 'directory' ? '当前 SVN 目录' : 'SVN 当前文件'} · {viewing.source.scope === 'directory' ? '整个产物目录' : viewing.source.path}</p>}
         <h4>原发布与产物依据</h4><pre className="whitespace-pre-wrap break-all">{JSON.stringify(viewing.source, null, 2)}</pre>
         <h4>软件归档返回对象</h4><pre className="whitespace-pre-wrap break-all">{JSON.stringify(viewing.software_archive_id, null, 2)}</pre>

@@ -112,14 +112,28 @@ test('桌面再次申请提醒可取消，刷新不重发，多窗口旧确认�
   const filename = 'reapply.zip';
   const before = (await control()).count;
   await openForm(page, filename);
+  await page.getByLabel('软件编号', { exact: true }).fill('MANUAL-119');
   await page.getByLabel('其他说明', { exact: true }).fill('首次资料\n原始末尾');
-  const first = await send(page);
+  // 让生产 REST 完成建单，只丢弃返回给本页的响应。
+  let first!: Application;
+  await page.route('**/oa-archive/submit/', async route => {
+    const sent = await route.fetch();
+    expect(sent.status()).toBe(201);
+    first = (await sent.json()).data;
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await page.getByRole('button', { name: '提交 OA 归档', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '软件归档申请资料' })).toBeHidden();
   expect(first.status).toBe('success');
+  expect(first.form.soft_number).toBe('MANUAL-119');
+  await openForm(page, filename);
+  await expect(page.getByLabel('软件编号', { exact: true })).toHaveValue('');
+  await page.getByRole('button', { name: '关闭并保留草稿' }).click();
   await page.reload();
   await page.getByRole('main').getByRole('button', { name: '打包任务', exact: true }).click();
   expect((await control()).count).toBe(before + 1);
   await openForm(page, filename);
-  await expect(page.getByLabel('软件编号', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('软件编号', { exact: true })).toHaveValue('');
   await page.getByLabel('其他说明', { exact: true }).fill('第二次资料\n新末尾');
   const cancel = await prompt(page, '确认再次申请');
   await cancel.getByRole('button', { name: /取\s*消/ }).click();

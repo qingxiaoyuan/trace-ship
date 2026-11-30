@@ -4,6 +4,7 @@ import type {
   RcCandidate,
   Release,
   FormalChangesPreviewData,
+  ChangesPreview,
   ReleaseCommit,
   ReleaseReviewIssue,
   SvnSyncResult,
@@ -21,12 +22,33 @@ export interface BranchUpdatePreview {
   new_hash: string;
   commits: { hash: string; message: string; author: string }[];
   diffs: { old_path: string; new_path: string; diff: string }[];
+  formal_changes?: FormalChangesPreviewData & { diffs: BranchUpdatePreview['diffs'] | null };
+}
+
+export interface BranchSource {
+  project: string;
+  repository: string;
+  branch: string;
+}
+
+interface BranchCommitPage {
+  snapshot: string;
+  next_page: number | null;
+  results: { hash: string; message: string; committed_at: string | null }[];
 }
 
 export const releaseApi = {
-  previewBranchUpdate: (id: string) => get<BranchUpdatePreview>(`/releases/${id}/branch-update/`),
-  confirmBranchUpdate: (id: string, oldHash: string, newHash: string) =>
-    post<Release>(`/releases/${id}/branch-update/`, { old_hash: oldHash, new_hash: newHash }),
+  getBranchCommits: (source: BranchSource, page: number, snapshot?: string) =>
+    get<BranchCommitPage>('/releases/branch-commits/', { params: { ...source, page, snapshot } }),
+  previewFormalBranch: (source: BranchSource, tagName?: string, sourceCommit?: string) =>
+    get<ChangesPreview>('/releases/formal-branch-preview/', {
+      params: { ...source, tag_name: tagName, source_commit: sourceCommit }, timeout: 300_000,
+    }),
+  previewBranchUpdate: (id: string, sourceCommit?: string) => get<BranchUpdatePreview>(`/releases/${id}/branch-update/`, {
+    params: { source_commit: sourceCommit }, timeout: 300_000,
+  }),
+  confirmBranchUpdate: (id: string, oldHash: string, newHash: string, sourceCommit?: string) =>
+    post<Release>(`/releases/${id}/branch-update/`, { old_hash: oldHash, new_hash: newHash, source_commit: sourceCommit }),
   getCleanupCandidates: (params: Record<string, unknown>) => get<PaginatedData<CleanupCandidate>>('/releases/cleanup-candidates/', { params }),
   cleanupTags: (items: { id: string; tag_name: string }[]) => post<CleanupResult[]>('/releases/cleanup-tags/', { items }, { timeout: 300_000 }),
   getSourceReference: (id: string) => get<{ available: boolean; reference: string; reason: string }>(`/releases/${id}/source-reference/`),

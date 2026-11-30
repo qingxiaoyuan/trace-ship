@@ -92,8 +92,14 @@ def create(api, project, repository, branch="develop"):
                     "package_config_ids": []}, format="json")
 
 
-def test_notes_and_approval_use_fixed_sha_after_branch_moves(api, project, repository, remote):
-    created = create(api, project, repository)
+@pytest.mark.parametrize("manual", [False, True])
+def test_notes_and_approval_use_fixed_sha_after_branch_moves(api, project, repository, remote, manual):
+    if manual:
+        remote.branch_head = MOVED
+        created = api.post("/api/releases/", {"project": str(project.id), "repository": str(repository.id),
+            "branch": "develop", "source_commit": HEAD, "release_type": "formal", "version": "VA.1.0.0"}, format="json")
+    else:
+        created = create(api, project, repository)
     assert created.status_code == 201, created.data
     release = ReleaseRecord.objects.get(pk=created.data["data"]["id"])
     remote.branch_head = remote.commit_list_head = MOVED

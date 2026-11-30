@@ -7,6 +7,7 @@ import logging
 import re
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 from datetime import datetime
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.account.models import User
 from apps.notification.services import NotificationService
 from apps.project.models import Project
 from apps.release.models import (
@@ -31,7 +33,7 @@ from apps.system.services import OperationLogService
 from apps.workflow.models import WorkflowDefinition, WorkflowInstance
 from apps.workflow.services import WorkflowEngine
 from utils.commit_parser import extract_update_lines
-from utils.provider.base import CommitInfo, GitProvider, MergeRequestInfo, TagInfo
+from utils.provider.base import CommitInfo, GitProvider, MergeRequestInfo, TagInfo, is_full_commit_hash
 from utils.provider.credential_resolver import resolve_credential
 from utils.provider.exceptions import NotFoundError, ProviderError
 from utils.provider.factory import get_provider
@@ -541,7 +543,7 @@ class ReleaseDocGenerator:
         repo_identity = self.release.repository.external_identity
         head = self.release.git_hash or self.release.branch
         if self.release.doc_source_fixed:
-            if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", head):
+            if not is_full_commit_hash(head):
                 raise serializers.ValidationError({"git_hash": "发布缺少完整提交快照"})
             if not self.release.changes_initialized:
                 tags = self.provider.list_tags(repo_identity)
@@ -549,7 +551,7 @@ class ReleaseDocGenerator:
                 tag = calculator.find_latest_tag_by_type(tags, self.release.release_type)
                 source = next((item for item in tags if item.name == tag), None) if tag else None
                 sha = source.commit_hash if source else ""
-                if tag and not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", sha or ""):
+                if tag and not is_full_commit_hash(sha):
                     raise serializers.ValidationError({"base_tag": "基线 Tag 缺少完整提交快照"})
                 self.release.base_tag, self.release.base_git_hash = tag or "", sha or ""
             base = self.release.base_git_hash
@@ -886,6 +888,7 @@ class ReleaseService:
     @staticmethod
     def _resolve_branch_head_hash(
         repo: Repository, branch: str, request_user=None, project: Project | None = None,
+        *, provider: GitProvider | None = None,
     ) -> str:
         """
         从分支详情获取 HEAD，拒绝将其他 Git 引用当作分支。
@@ -901,14 +904,36 @@ class ReleaseService:
         Raises:
             serializers.ValidationError: 获取失败
         """
-        provider = ReleaseService._get_provider(repo, request_user, project=project)
+        provider = provider or ReleaseService._get_provider(repo, request_user, project=project)
         try:
             source = provider.get_branch(repo.external_identity, branch)
         except ProviderError as exc:
             raise serializers.ValidationError({"branch": f"获取分支 {branch} 失败: {exc}"})
-        if source.name != branch or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", source.last_commit_hash or ""):
+        if source.name != branch or not is_full_commit_hash(source.last_commit_hash):
             raise serializers.ValidationError({"branch": f"分支 {branch} 缺少有效的完整提交快照"})
         return source.last_commit_hash
+
+    @classmethod
+    def resolve_branch_commit(
+        cls, repo: Repository, branch: str, user: User, project: Project, provider: GitProvider,
+        source_commit: str | None = None,
+    ) -> str:
+        """默认取真实分支 HEAD，指定发布点时核验其位于该分支历史中。"""
+        head = cls._resolve_branch_head_hash(repo, branch, user, project=project, provider=provider)
+        if source_commit is None:
+            return head
+        if not is_full_commit_hash(source_commit):
+            raise serializers.ValidationError({"source_commit": "请选择完整的发布提交"})
+        selected = source_commit.lower()
+        if selected == head.lower():
+            return selected
+        try:
+            ancestor = provider.get_merge_base(repo.external_identity, [selected, head])
+        except NotFoundError:
+            ancestor = None
+        if ancestor != selected:
+            raise serializers.ValidationError({"source_commit": "所选提交不在当前分支历史中，请重新选择"})
+        return selected
 
     @staticmethod
     def _validate_tag_not_exists(
@@ -1040,6 +1065,7 @@ class ReleaseService:
         review_context: str = "",
         review_context_is_requirement: bool = False,
         review_document_paths: list | None = None,
+        source_commit: str | None = None,
     ) -> ReleaseRecord:
         """
         创建发布申请
@@ -1128,6 +1154,8 @@ class ReleaseService:
         elif any(tag.name == tag_name for tag in tags):
             raise serializers.ValidationError({"tag_name": "Tag 已存在，不能创建发布草稿"})
 
+        if source_commit is not None and (release_type != "formal" or source_rc):
+            raise serializers.ValidationError({"source_commit": "只有按分支创建的正式版可指定发布提交"})
         source = None
         if release_type == "formal" and source_rc:
             source = cls.resolve_rc_source(project, repository, source_rc, publisher)
@@ -1135,7 +1163,7 @@ class ReleaseService:
         else:
             if source_rc:
                 raise serializers.ValidationError({"source_rc": "只有正式版可选择来源 RC"})
-            git_hash = cls._resolve_branch_head_hash(repository, branch, publisher, project=project)
+            git_hash = cls.resolve_branch_commit(repository, branch, publisher, project, provider, source_commit)
 
         # 同一发布人反复创建同版本空草稿时清理旧草稿，避免临时草稿堆积。
         ReleaseRecord.objects.filter(
@@ -1409,6 +1437,37 @@ class ReleaseService:
                     "source_ref": mr.number,
                 })
 
+        return ReleaseService._changes_preview_data(last_tag, head_hash, commits, merge_requests, parsed_updates)
+
+    @classmethod
+    def preview_formal_branch(
+        cls, repository: Repository, project: Project, user: User, branch: str, provider: GitProvider,
+        target_tag: str, source_commit: str | None,
+    ) -> dict:
+        """与保存草稿后的正式说明共用同一个可达基线与固定提交区间。"""
+        from apps.release.formal_changes import FormalChanges
+        from apps.release.versions import version_tags
+
+        head = cls.resolve_branch_commit(repository, branch, user, project, provider, source_commit)
+        rule = repository.get_version_rule()
+        if target_tag:
+            target_tag = ReleaseValidator.ensure_tag_date(target_tag, rule)
+        else:
+            tags = provider.list_tags(repository.external_identity)
+            _, target_tag = VersionCalculator(rule).calculate(version_tags(repository, tags), release_type="formal")
+        draft = ReleaseRecord(repository=repository, project=project, branch=branch, release_type="formal",
+                              version=ReleaseValidator.strip_suffix(target_tag, rule), tag_name=target_tag, git_hash=head)
+        changes = FormalChanges.collect(draft, provider)
+        return {
+            **cls._changes_preview_data(changes["base_tag"], head, changes["commits"],
+                                        changes["merge_requests"], changes["parsed_updates"]),
+            "base_git_hash": changes["base_git_hash"],
+            "warnings": changes["warnings"],
+        }
+
+    @staticmethod
+    def _changes_preview_data(last_tag: str | None, head_hash: str, commits: list[CommitInfo],
+                              merge_requests: list[MergeRequestInfo], parsed_updates: list[dict[str, str]]) -> dict:
         return {
             "last_tag": last_tag,
             "head_hash": head_hash,
@@ -1438,6 +1497,34 @@ class ReleaseService:
             ],
             "parsed_updates": parsed_updates,
         }
+
+    @staticmethod
+    def preview_branch_update(release: ReleaseRecord, head: str, provider: GitProvider) -> dict:
+        """保留草稿新旧来源差异，正式版另按待确认提交预览实际交付区间。"""
+        from apps.release.formal_changes import FormalChanges
+
+        repo = release.repository.external_identity
+        old = release.git_hash
+        commits = provider.list_release_commits(repo, old, head) if old != head else []
+        diffs = provider.compare_diff(repo, old, head) if old != head else []
+        result = {"old_hash": old, "new_hash": head, "diffs": diffs, "commits": [
+            {"hash": item.hash, "message": item.message, "author": item.author} for item in commits
+        ]}
+        if release.release_type == "formal":
+            proposed = copy(release)
+            if old != head:
+                FormalChanges.reset(proposed)
+                proposed.git_hash = head
+            changes = FormalChanges.preview(FormalChanges.collect(proposed, provider))
+            base = changes["base_git_hash"]
+            # 首发没有可比较的基线，提交仍覆盖到选定 SHA 的全部可达历史。
+            formal_diffs = None
+            if base == old:
+                formal_diffs = diffs
+            elif base:
+                formal_diffs = provider.compare_diff(repo, base, head) if base != head else []
+            result["formal_changes"] = {**changes, "diffs": formal_diffs}
+        return result
 
     @staticmethod
     def submit_audit(release: ReleaseRecord, user) -> ReleaseRecord:

@@ -18,6 +18,7 @@ let configured = true;
 let softwareNames: string[];
 let softwareNamesFailed: boolean;
 let historyMode = false;
+let loseNextSubmitResponse = false;
 let sameTaskNames = false;
 let savedRecords: unknown[] = [];
 const release = { id: 'release', project: 'project', repository: 'repo', publisher: 'publisher', version: 'V1.2.3',
@@ -34,6 +35,7 @@ beforeEach(() => {
   softwareNames = [initialForm.soft_name, '54S_MainControl', 'Antireal_Project'];
   softwareNamesFailed = false;
   historyMode = false;
+  loseNextSubmitResponse = false;
   sameTaskNames = false;
   savedRecords = [];
   requests.length = 0;
@@ -69,6 +71,10 @@ beforeEach(() => {
         operator: { username: 'operator' }, source: { task_id: 'task', scope: 'directory', path: '.' }, created_at: '2026-11-12T00:00:00Z',
         software_archive_id: { opaque: ['单据', 7] }, soft_number: 'SOFT-001', number_apply_id: null, message: '已发起归档' };
       savedRecords = [data, ...savedRecords];
+      if (loseNextSubmitResponse) {
+        loseNextSubmitResponse = false;
+        throw new Error('归档已建单，浏览器连接中断');
+      }
     }
     else if (config.url === '/releases/release/') data = { ...release, git_hash: initialForm.sn_code, release_doc: '已保存的发布说明', tag_name: 'V1.2.3', branch: 'main', created_at: '' };
     else if (config.url?.endsWith('/source-reference/')) data = { available: true, reference: 'V1.2.3', reason: '' };
@@ -122,7 +128,7 @@ it('选择一次打包的完整目录并编辑完整资料，多个文件仅提�
   await screen.findByText('资料校验通过，尚未向 OA 发送。');
   const prepared = requests.filter(entry => entry.url?.endsWith('/prepare/'));
   expect(prepared.at(-1)?.data).toMatchObject({ task_id: 'task', scope: 'directory', path: '.', source_kind: 'local', form: { soft_name: '54S_MainControl', edit_content: '手填 | 资料\n完整第二行', applyCount: 1, soft_number: '' } });
-  expect(screen.queryByLabelText(/项目编号|项目负责人|项目主管|软件编号/)).toBeNull();
+  expect(screen.queryByLabelText(/项目编号|项目负责人|项目主管/)).toBeNull();
   expect(within(dialog).queryByRole('rowheader', { name: '申请数量' })).toBeNull();
   expect(within(dialog).queryByText(/仅影响本次申请/)).toBeNull();
   expect(requests.every(entry => !entry.url?.includes('ticketscript'))).toBe(true);
@@ -313,7 +319,7 @@ it('成功后再次申请先提醒，取消不派发，确认生成新申请且�
   await screen.findByText('软件编号：SOFT-001');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await selectArtifact();
-  expect(screen.queryByLabelText('软件编号')).toBeNull();
+  expect((screen.getByLabelText('软件编号') as HTMLInputElement).value).toBe('');
   fireEvent.click(screen.getByRole('button', { name: '提交 OA 归档' }));
   const confirmation = (await screen.findByText('该目录已有已发起归档的记录，请确认仍需再次办理。')).closest('[role="dialog"]') as HTMLElement;
   fireEvent.click(within(confirmation).getByRole('button', { name: /取\s*消/ }));
@@ -329,6 +335,29 @@ it('成功后再次申请先提醒，取消不派发，确认生成新申请且�
 }, 15_000);
 
 
+it('提交响应丢失后按同次申请核对成功，只清理已提交目录的草稿与编号', async () => {
+  mount();
+  await selectArtifact('two');
+  fireEvent.change(screen.getByLabelText('软件编号'), { target: { value: '另一份草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '关闭并保留草稿' }));
+  await selectArtifact();
+  fireEvent.change(screen.getByLabelText('软件编号'), { target: { value: 'MANUAL-119' } });
+  loseNextSubmitResponse = true;
+  fireEvent.click(screen.getByRole('button', { name: '提交 OA 归档' }));
+  await screen.findByText('软件编号：SOFT-001');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await selectArtifact();
+  expect((screen.getByLabelText('软件编号') as HTMLInputElement).value).toBe('');
+  fireEvent.click(screen.getByRole('button', { name: '提交 OA 归档' }));
+  fireEvent.click(await screen.findByRole('button', { name: '确认再次申请' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(savedRecords).toMatchObject([
+    { previous_id: 'application-1', form: { soft_number: '' } }, { form: { soft_number: 'MANUAL-119' } },
+  ]);
+  await selectArtifact('two');
+  expect((screen.getByLabelText('软件编号') as HTMLInputElement).value).toBe('另一份草稿');
+}, 15_000);
+
 it.each(['failure', 'unknown'] as const)('%s 重试保留历史指定编号，关闭重开和校验不改写原资料', async status => {
   configured = true;
   savedRecords = [{ id: 'previous-first', submission_id: 'old-operation', status,
@@ -342,12 +371,13 @@ it.each(['failure', 'unknown'] as const)('%s 重试保留历史指定编号，�
   fireEvent.click(screen.getByRole('button', { name: '关闭并保留草稿' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await selectArtifact();
-  expect(screen.queryByLabelText('软件编号')).toBeNull();
+  expect((screen.getByLabelText('软件编号') as HTMLInputElement).value).toBe('LEGACY-NUMBER');
+  fireEvent.change(screen.getByLabelText('软件编号'), { target: { value: 'REVISED-007' } });
   fireEvent.click(screen.getByRole('button', { name: '校验资料' }));
   await screen.findByText('资料校验通过，尚未向 OA 发送。');
-  expect(requests.filter(entry => entry.url?.endsWith('/prepare/')).at(-1)?.data).toMatchObject({ form: { soft_number: 'LEGACY-NUMBER' } });
+  expect(requests.filter(entry => entry.url?.endsWith('/prepare/')).at(-1)?.data).toMatchObject({ form: { soft_number: 'REVISED-007' } });
   fireEvent.click(screen.getByRole('button', { name: '提交 OA 归档' }));
-  const confirmation = await screen.findByText(/沿用此前申请指定的软件编号：LEGACY-NUMBER/);
+  const confirmation = await screen.findByText(/本次使用指定的软件编号：REVISED-007/);
   const dialog = confirmation.closest('[role="dialog"]') as HTMLElement;
   const retry = within(dialog).getByRole('button', { name: '确认重试' }) as HTMLButtonElement;
   expect(requests.filter(entry => entry.url?.endsWith('/submit/'))).toHaveLength(0);
@@ -358,7 +388,7 @@ it.each(['failure', 'unknown'] as const)('%s 重试保留历史指定编号，�
   expect(retry.disabled).toBe(false);
   fireEvent.click(retry);
   await waitFor(() => expect(requests.filter(entry => entry.url?.endsWith('/submit/'))).toHaveLength(1));
-  expect(requests.find(entry => entry.url?.endsWith('/submit/'))?.data).toMatchObject({ previous_id: 'previous-first', confirmation: status === 'unknown' ? 'checked_no_order' : 'retry', form: { edit_reason: '人工核对后的修改', soft_number: 'LEGACY-NUMBER', applyCount: 1 } });
+  expect(requests.find(entry => entry.url?.endsWith('/submit/'))?.data).toMatchObject({ previous_id: 'previous-first', confirmation: status === 'unknown' ? 'checked_no_order' : 'retry', form: { edit_reason: '人工核对后的修改', soft_number: 'REVISED-007', applyCount: 1 } });
   expect(savedRecords.at(-1)).toMatchObject({ form: { soft_number: 'LEGACY-NUMBER' } });
   await waitFor(() => expect(screen.getAllByRole('button', { name: '查看申请资料' })).toHaveLength(2));
 });

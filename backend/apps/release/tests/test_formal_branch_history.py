@@ -61,7 +61,16 @@ def branch_history(tmp_path, monkeypatch):
             refs = [value for key, value in params if key == "refs[]"]
             payload = {"id": git("merge-base", *refs)}
         elif path.endswith("/repository/commits"):
-            payload = [commit_data(sha) for sha in git("rev-list", params["ref_name"]).splitlines()]
+            page_size = params["per_page"]
+            offset = (params.get("page", 1) - 1) * page_size
+            hashes = git("rev-list", params["ref_name"]).splitlines()
+            payload = [commit_data(sha) for sha in hashes[offset:offset + page_size]]
+        elif path.endswith("/repository/compare"):
+            start, end = params["from"], params["to"]
+            payload = {"diffs": [
+                {"old_path": path, "new_path": path, "diff": git("diff", start, end, "--", path)}
+                for path in git("diff", "--name-only", start, end).splitlines()
+            ]}
         elif path.endswith("/merge_requests"):
             payload = []
         else:
@@ -226,3 +235,96 @@ def test_failed_legacy_regeneration_rolls_back_identity_and_old_associations(
     assert release.version == "5.9.5" and release.base_tag == "5.9.4"
     assert release.changes_initialized and release.release_doc == "待重新生成的旧说明"
     assert release.release_commits.filter(pk=association.pk).exists()
+
+
+def test_selected_older_release_point_uses_earlier_reachable_formal_tag(api, project, repository, branch_history):
+    git = branch_history["git"]
+    selected = branch_history["head"]
+    git("commit", "--allow-empty", "-m", "A 下次才发布")
+    git("tag", "5.2.40")
+    context = {"project": str(project.id), "repository": str(repository.id), "branch": "a"}
+    choice = {**context, "tag_name": "5.2.41", "source_commit": selected}
+    history = api.get("/api/releases/branch-commits/", context)
+    assert history.status_code == 200, history.data
+    assert selected in [item["hash"] for item in history.data["data"]["results"]]
+    preview = api.get("/api/releases/formal-branch-preview/", choice)
+    assert preview.status_code == 200, preview.data
+    assert preview.data["data"]["last_tag"] == "5.2.39"
+    assert [c["hash"] for c in preview.data["data"]["commits"]] == [selected]
+    created = api.post("/api/releases/", {**choice, "release_type": "formal"}, format="json")
+    assert created.status_code == 201, created.data
+    assert created.data["data"]["git_hash"] == selected
+    url = f"/api/releases/{created.data['data']['id']}/"
+    result = api.post(url + "generate-doc/")
+    assert result.status_code == 200, result.data
+    assert "下次才发布" not in result.data["data"]
+    assert "维护分支本次修复" in result.data["data"]
+    assert api.get(url).data["data"]["base_git_hash"] == branch_history["base"]
+    foreign = {**choice, "source_commit": branch_history["master"]}
+    assert api.get("/api/releases/formal-branch-preview/", foreign).status_code == 400
+    assert api.post("/api/releases/", {**foreign, "release_type": "formal"}, format="json").status_code == 400
+    assert api.post("/api/releases/", {**choice, "release_type": "rc"}, format="json").status_code == 400
+    # 在同一分支中继续往前改选，旧区间全部失效。重新生成时没有基线，走首发。
+    choice = {"source_commit": branch_history["common"]}
+    refreshed = api.get(url + "branch-update/", choice)
+    assert refreshed.status_code == 200, refreshed.data
+    assert refreshed.data["data"]["old_hash"] == selected
+    assert refreshed.data["data"]["new_hash"] == branch_history["common"]
+    first_release = refreshed.data["data"]["formal_changes"]
+    assert first_release["first_release"] and not first_release["base_git_hash"]
+    assert [c["hash"] for c in first_release["commits"]] == [branch_history["common"]]
+    changed = api.post(url + "branch-update/", {**choice, **refreshed.data["data"]}, format="json")
+    assert changed.status_code == 200, changed.data
+    assert not changed.data["data"]["release_doc"]
+    assert api.post(url + "submit-audit/").status_code == 400
+    assert api.post(url + "generate-doc/").status_code == 200
+    detail = api.get(url).data["data"]
+    assert detail["git_hash"] == branch_history["common"] and not detail["base_git_hash"]
+
+
+def test_draft_reselection_previews_the_release_range_before_confirmation(api, project, repository, branch_history, tmp_path):
+    git = branch_history["git"]
+    path = tmp_path / "repository" / "change.txt"
+    path.write_text("交付 D\n")
+    git("add", "change.txt")
+    git("commit", "-m", "F 发布 D")
+    selected = git("rev-parse", "HEAD")
+    path.write_text("下次 E\n")
+    git("commit", "-am", "A 下次 E")
+    git("tag", "5.2.40")
+    created = api.post("/api/releases/", {"project": str(project.id), "repository": str(repository.id),
+        "branch": "a", "release_type": "formal", "tag_name": "5.2.41"}, format="json")
+    assert created.status_code == 201, created.data
+    url = f"/api/releases/{created.data['data']['id']}/"
+    assert api.post(url + "generate-doc/").status_code == 200
+    preview = api.get(url + "branch-update/", {"source_commit": selected})
+    assert preview.status_code == 200, preview.data
+    data = preview.data["data"]
+    formal = data["formal_changes"]
+    assert (formal["base_tag"], formal["base_git_hash"], formal["head_hash"]) == ("5.2.39", branch_history["base"], selected)
+    assert [c["hash"] for c in formal["commits"]] == [selected, branch_history["head"]]
+    assert "+交付 D" in formal["diffs"][0]["diff"] and "下次 E" not in formal["diffs"][0]["diff"]
+    assert data["commits"] == [] and "-下次 E" in data["diffs"][0]["diff"]
+    assert api.get(url).data["data"]["git_hash"] == data["old_hash"]
+    same = api.get(url + "branch-update/", {"source_commit": branch_history["base"]}).data["data"]["formal_changes"]
+    assert same["no_changes"] and same["diffs"] == same["commits"] == []
+    assert api.post(url + "branch-update/", {"old_hash": data["old_hash"], "new_hash": selected,
+                                            "source_commit": selected}, format="json").status_code == 200
+    assert api.post(url + "generate-doc/").status_code == 200
+    saved = api.get(url + "changes-preview/").data["data"]
+    assert (saved["base_git_hash"], saved["head_hash"], saved["commits"]) == (formal["base_git_hash"], selected, formal["commits"])
+
+
+def test_history_paging_keeps_original_branch_snapshot(api, project, repository, branch_history):
+    git = branch_history["git"]
+    for i in range(50):
+        git("commit", "--allow-empty", "-m", f"第 {i} 次修订")
+    context = {"project": str(project.id), "repository": str(repository.id), "branch": "a"}
+    first = api.get("/api/releases/branch-commits/", context).data["data"]
+    assert first["next_page"] == 2 and len(first["results"]) == 50
+    git("commit", "--allow-empty", "-m", "翻页期间推送的新提交")
+    second = api.get("/api/releases/branch-commits/", {
+        **context, "page": first["next_page"], "snapshot": first["snapshot"],
+    }).data["data"]
+    assert second["snapshot"] == first["snapshot"] and second["next_page"] is None
+    assert [c["hash"] for c in second["results"]] == [branch_history["head"], branch_history["base"], branch_history["common"]]

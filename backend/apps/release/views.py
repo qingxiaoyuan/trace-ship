@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import Count, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce, NullIf
 from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
@@ -19,12 +20,12 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters as drf_filters
 from rest_framework import serializers
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from apps.project.models import ProjectComponent
+from apps.project.models import Project, ProjectComponent
 from apps.project.services import has_only_maintainer_projects, visible_project_ids
 from apps.release.dashboard import weekly_release_report
 from apps.release.exporters import ReleaseDocExporter
@@ -330,6 +331,48 @@ class ReleaseViewSet(StandardModelViewSet):
         """
         return ReleaseRecordSerializer(release, context={"request": self.request}).data
 
+    def _branch_context(self, request: Request) -> tuple[Project, Repository, str]:
+        project_id = serializers.UUIDField().run_validation(request.query_params.get("project"))
+        repo_id = serializers.UUIDField().run_validation(request.query_params.get("repository"))
+        branch = serializers.CharField(max_length=255).run_validation(request.query_params.get("branch"))
+        project = get_object_or_404(Project, pk=project_id, id__in=visible_project_ids(request.user))
+        if not IsProjectDeveloper()._check(project, request.user):
+            raise PermissionDenied("缺少当前项目的发布权限")
+        repo = get_object_or_404(Repository.objects.distinct(), pk=repo_id, project_components__project=project,
+                                 project_components__is_active=True)
+        ReleaseService.validate_source_context(project, repo)
+        return project, repo, branch
+
+    @action(detail=False, methods=["get"], url_path="branch-commits")
+    def branch_commits(self, request: Request) -> Response:
+        """分页浏览固定分支快照，后续页仍核验该快照可达。"""
+        project, repo, branch = self._branch_context(request)
+        page = serializers.IntegerField(min_value=1).run_validation(request.query_params.get("page", 1))
+        try:
+            provider = ReleaseService._get_provider(repo, request.user, project=project)
+            snapshot = ReleaseService.resolve_branch_commit(repo, branch, request.user, project, provider,
+                                                            request.query_params.get("snapshot"))
+            page_size = 50
+            commits = provider.list_commits(repo.external_identity, snapshot, per_page=page_size, page=page)
+            return success_response({"snapshot": snapshot, "next_page": page + 1 if len(commits) == page_size else None,
+                                     "results": [{"hash": c.hash, "message": c.message.splitlines()[0] if c.message else "",
+                                                  "committed_at": c.committed_at} for c in commits]})
+        except Exception as exc:
+            return _handle_service_error(exc, "读取分支提交")
+
+    @action(detail=False, methods=["get"], url_path="formal-branch-preview")
+    def formal_branch_preview(self, request: Request) -> Response:
+        """预览待创建正式草稿的实际累计区间。"""
+        project, repo, branch = self._branch_context(request)
+        try:
+            provider = ReleaseService._get_provider(repo, request.user, project=project)
+            return success_response(ReleaseService.preview_formal_branch(
+                repo, project, request.user, branch, provider, request.query_params.get("tag_name", "").strip(),
+                request.query_params.get("source_commit"),
+            ))
+        except Exception as exc:
+            return _handle_service_error(exc, "预览正式发布变更")
+
     @action(detail=False, methods=["get"], url_path="rc-candidates")
     def rc_candidates(self, request: Request) -> Response:
         """仅返回当前可见项目、启用仓库下的 RC 及实时引用可用性。"""
@@ -395,6 +438,7 @@ class ReleaseViewSet(StandardModelViewSet):
                 repository=data["repository"],
                 release_type=data["release_type"],
                 branch=data.get("branch", ""),
+                source_commit=data.get("source_commit"),
                 source_rc=data.get("source_rc"),
                 publisher=request.user,
                 version=data.get("version"),
@@ -541,25 +585,21 @@ class ReleaseViewSet(StandardModelViewSet):
         try:
             ReleaseService.validate_source_context(release.project, release.repository)
             provider = ReleaseService._get_provider(release.repository, request.user, project=release.project)
-            head = ReleaseService._resolve_branch_head_hash(
-                release.repository, release.branch, request.user, project=release.project,
+            params = request.query_params if request.method == "GET" else request.data
+            if "source_commit" in params and release.release_type != "formal":
+                return error_response(40002, "只有正式版可选择历史发布提交")
+            selected = params.get("source_commit")
+            head = ReleaseService.resolve_branch_commit(
+                release.repository, release.branch, request.user, release.project, provider, selected,
             )
+            if head != release.git_hash and selected is None:
+                if provider.get_merge_base(release.repository.external_identity, [release.git_hash, head]) != release.git_hash:
+                    return error_response(40002, "当前提交不在新提交的祖先链上，请先处理分支回退或分叉")
             if request.method == "GET":
-                if head != release.git_hash:
-                    if provider.get_merge_base(release.repository.external_identity, [release.git_hash, head]) != release.git_hash:
-                        return error_response(40002, "当前提交不在新提交的祖先链上，请先处理分支回退或分叉")
-                    commits = provider.list_release_commits(release.repository.external_identity, release.git_hash, head)
-                    diffs = provider.compare_diff(release.repository.external_identity, release.git_hash, head)
-                else:
-                    commits, diffs = [], []
-                return success_response({"old_hash": release.git_hash, "new_hash": head, "commits": [
-                    {"hash": item.hash, "message": item.message, "author": item.author} for item in commits
-                ], "diffs": diffs})
+                return success_response(ReleaseService.preview_branch_update(release, head, provider))
             if request.data.get("old_hash") != release.git_hash or request.data.get("new_hash") != head:
                 return error_response(40002, "分支或草稿提交已变化，请重新预览")
             if head != release.git_hash:
-                if provider.get_merge_base(release.repository.external_identity, [release.git_hash, head]) != release.git_hash:
-                    return error_response(40002, "当前提交不在新提交的祖先链上，请先处理分支回退或分叉")
                 from apps.release.formal_changes import FormalChanges
 
                 release.git_hash = head

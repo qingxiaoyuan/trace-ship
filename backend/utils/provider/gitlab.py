@@ -302,10 +302,11 @@ class GitLabProvider(GitProvider):
         since: datetime | None = None,
         until: datetime | None = None,
         per_page: int = 100,
+        page: int = 1,
     ) -> list[CommitInfo]:
         """拉取指定分支 commit 列表"""
         encoded = self._encode_identity(repo_identity)
-        params = {"ref_name": branch, "per_page": per_page}
+        params = {"ref_name": branch, "per_page": per_page, "page": page}
         if since:
             params["since"] = since.isoformat()
         if until:
