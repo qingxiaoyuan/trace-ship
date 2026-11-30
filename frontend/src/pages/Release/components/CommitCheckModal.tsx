@@ -18,8 +18,8 @@ import {
 } from './commitCheckRows';
 
 interface CommitCheckModalProps {
-  lastTag: string | null;
-  branch: string;
+  baseLabel: string;
+  headHash: string;
   commits: PreviewCommit[];
   /** 已解析但因超出自动填入上限未填入的条目（勾选后添加） */
   pendingUpdates?: ParsedUpdate[];
@@ -33,8 +33,8 @@ interface CommitCheckModalProps {
 }
 
 export function CommitCheckModal({
-  lastTag,
-  branch,
+  baseLabel,
+  headHash,
   commits,
   pendingUpdates = [],
   existingRefs = [],
@@ -188,9 +188,9 @@ export function CommitCheckModal({
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-500">
             <GitCommitHorizontal className="h-3.5 w-3.5 text-slate-400" strokeWidth={1.5} />
             <span>
-              区间：<span className="font-mono text-slate-600">{lastTag || '最新 Tag'}</span>
+              区间：<span className="font-mono text-slate-600">{baseLabel}</span>
               {' -> '}
-              <span className="font-mono text-slate-600">{branch || 'HEAD'}</span>
+              <span title={headHash} className="font-mono text-slate-600">{headHash.slice(0, 12) || '待获取'}</span>
             </span>
             <span className="h-1 w-1 rounded-full bg-slate-300" />
             <span>共 {commits.length} 条</span>

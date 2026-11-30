@@ -3,9 +3,16 @@ Provider 抽象基类与数据类
 
 定义 Git 平台统一适配器接口以及 Commit/Branch/Tag 信息的数据结构。
 """
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TypeGuard
+
+
+def is_full_commit_hash(value: object) -> TypeGuard[str]:
+    """Git 的 SHA-1 或 SHA-256 完整提交号。"""
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", value) is not None
 
 
 @dataclass
@@ -137,6 +144,7 @@ class GitProvider(ABC):
         since: datetime | None = None,
         until: datetime | None = None,
         per_page: int = 100,
+        page: int = 1,
     ) -> list[CommitInfo]:
         """拉取 commit 列表"""
         pass

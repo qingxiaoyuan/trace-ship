@@ -23,6 +23,8 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await page.locator('.ant-select-item-option-content').filter({ hasText: sample.repository_name }).click();
   await page.getByLabel('分支', { exact: true }).click();
   await page.locator('.ant-select-item-option-content').filter({ hasText: /^main$/ }).click();
+  await page.getByRole('combobox', { name: '发布提交', exact: true }).click();
+  await page.locator('.ant-select-item-option-content').filter({ hasText: '待发布修复' }).click();
   await page.waitForLoadState('networkidle');
   await page.getByLabel('Tag 名', { exact: true }).fill('V.5.2.40');
   await expect(page.getByText('来源 RC', { exact: true })).toHaveCount(0);
@@ -38,7 +40,7 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await page.getByRole('button', { name: '创建发布', exact: true }).click();
   const created = await createdResponse;
   expect(created.status()).toBe(201);
-  expect(created.request().postDataJSON()).toMatchObject({ release_type: 'formal', branch: sample.branch });
+  expect(created.request().postDataJSON()).toMatchObject({ release_type: 'formal', branch: sample.branch, source_commit: sample.git_hash });
   expect(created.request().postDataJSON().source_rc).toBeUndefined();
   const release = (await created.json()).data as { id: string; source_rc: string | null; git_hash: string };
   expect(release).toMatchObject({ source_rc: null, git_hash: sample.git_hash });
@@ -47,6 +49,7 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   const markdown = (await generated.json()).data as string;
   expect(markdown).toContain('基线回退：已跳过非祖先 Tag V.5.2.39');
   expect(markdown).toContain('实际基线为 V.5.2.38');
+  expect(markdown).not.toContain('后续开发提交');
   const submittedResponse = page.waitForResponse(response => response.url().endsWith('/submit-audit/'));
   await page.getByRole('button', { name: '提交审批', exact: true }).click();
   const submitted = await submittedResponse;
@@ -126,7 +129,7 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await expect(sourcePanel.getByText('代码分支', { exact: true })).toBeVisible();
   await expect(sourcePanel.getByText(sample.branch, { exact: true })).toBeVisible();
   await expect(sourcePanel.getByText(sample.git_hash.slice(0, 12), { exact: true })).toBeVisible();
-  await expect(sourcePanel.getByRole('button', { name: '更新到分支最新提交', exact: true })).toHaveCount(0);
+  await expect(sourcePanel.getByRole('button', { name: '选择发布提交', exact: true })).toHaveCount(0);
   await sourcePanel.getByRole('button', { name: '查看完整提交号', exact: true }).click();
   await expect(sourcePanel.getByText(sample.git_hash, { exact: true })).toBeVisible();
   await sourcePanel.getByRole('button', { name: '收起完整提交号', exact: true }).click();
@@ -174,7 +177,7 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   expect(restored).toMatchObject({ status: 'draft', workflow_instance: null, source_rc: null, git_hash: sample.git_hash });
   await expect(page.getByRole('button', { name: '提交审批', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: '发布代码', exact: true })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: '更新到分支最新提交', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '选择发布提交', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await page.screenshot({ path: path.join(reportDir, 'mobile-terminated-draft.png'), fullPage: true });
@@ -194,6 +197,30 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await page.getByRole('button', { name: '终止流程', exact: true }).click();
   await page.getByRole('button', { name: '确认终止', exact: true }).click();
   expect((await cleanupResponse).status()).toBe(200);
+  await page.goto(`/releases/${release.id}`);
+  const selectCommit = page.getByRole('button', { name: '选择发布提交', exact: true });
+  const dialog = page.getByRole('dialog', { name: '确认更新来源提交' });
+  await selectCommit.click();
+  await dialog.getByRole('button', { name: '确认更新', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await selectCommit.click();
+  await dialog.getByRole('combobox', { name: '发布提交', exact: true }).click();
+  await page.locator('.ant-select-item-option-content').filter({ hasText: '待发布修复' }).click();
+  const range = dialog.getByRole('region', { name: '本次正式发布范围' });
+  await expect(range.getByText('V.5.2.38', { exact: true })).toBeVisible();
+  await range.getByText('查看 1 条提交和 0 条 MR').click();
+  await range.getByText('正式基线至目标提交的代码差异').click();
+  await expect(range.locator('pre')).toHaveText('-基线内容\n+待发布修复');
+  await expect(range).not.toContainText('后续开发提交');
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 1000 });
+    await expect(range).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await dialog.screenshot({ path: path.join(reportDir, `formal-reselection-${width}.png`) });
+  }
+  const changed = page.waitForResponse(response => response.url().endsWith('/branch-update/') && response.request().method() === 'POST');
+  await dialog.getByRole('button', { name: '确认更新', exact: true }).click();
+  expect((await (await changed).json()).data).toMatchObject({ git_hash: sample.git_hash, release_doc: '' });
   writeFileSync(path.join(reportDir, 'release-flow-evidence.json'), JSON.stringify({
     release_id: release.id, instance_id: instanceId, source: 'branch', git_hash: sample.git_hash,
     approved_history_retained: true, pending_tasks_revoked: true, release_restored_to_draft: true,

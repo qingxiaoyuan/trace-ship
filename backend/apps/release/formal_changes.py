@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 from apps.release.models import ReleaseRecord
 from utils.commit_parser import extract_update_lines
-from utils.provider.base import GitProvider
+from utils.provider.base import GitProvider, is_full_commit_hash
 from utils.provider.exceptions import ProviderError
 
 
@@ -72,14 +72,14 @@ class FormalChanges:
         ancestry = {}
 
         def reachable(sha: str) -> bool:
-            if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", sha):
+            if not is_full_commit_hash(sha):
                 raise serializers.ValidationError({"base_tag": "上一正式版缺少完整提交，无法生成累计说明"})
             if sha not in ancestry:
                 if sha == release.git_hash:
                     ancestry[sha] = True
                 else:
                     merge_base = provider.get_merge_base(release.repository.external_identity, [sha, release.git_hash])
-                    if not isinstance(merge_base, str) or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", merge_base):
+                    if not is_full_commit_hash(merge_base):
                         raise ProviderError("远端未返回完整共同祖先提交，无法核验正式基线，请重试")
                     ancestry[sha] = merge_base == sha
             return ancestry[sha]
@@ -150,7 +150,7 @@ class FormalChanges:
     @classmethod
     def collect(cls, release: ReleaseRecord, provider: GitProvider) -> dict:
         head = release.git_hash
-        if release.release_type != "formal" or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", head or ""):
+        if release.release_type != "formal" or not is_full_commit_hash(head):
             raise serializers.ValidationError({"git_hash": "正式发布缺少有效的完整提交快照，请重新选择来源"})
         if release.source_rc_id and release.source_rc_git_hash != head:
             raise serializers.ValidationError({"source_rc": "正式来源提交与 RC 快照不一致，请重新选择来源"})

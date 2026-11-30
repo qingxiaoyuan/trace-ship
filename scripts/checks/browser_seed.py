@@ -186,9 +186,18 @@ def main() -> None:
             return BranchInfo(name="main", last_commit_hash="a" * 40)
 
         def list_release_commits(self, repo_identity: str, base: str, head: str) -> list[CommitInfo]:
-            if base not in ("", "1" * 40) or head != "a" * 40:
+            if base in ("a" * 40, "b" * 40) and head in ("a" * 40, "b" * 40):
+                commits = self.list_commits(repo_identity, head)
+                return commits[:1] if base == "b" * 40 and head == "a" * 40 else []
+            if base not in ("", "1" * 40) or head not in ("a" * 40, "b" * 40):
                 raise RuntimeError("冒烟样本禁止查询其他提交区间")
-            return self.list_commits(repo_identity, "main")
+            return self.list_commits(repo_identity, head)
+
+        def compare_diff(self, repo_identity: str, base: str, head: str) -> list[dict]:
+            if repo_identity != repository.external_identity:
+                raise RuntimeError("冒烟样本禁止查询其他仓库")
+            content = {"1" * 40: "基线内容", "b" * 40: "待发布修复", "a" * 40: "后续开发提交"}
+            return [{"old_path": "app.txt", "new_path": "app.txt", "diff": f"-{content[base]}\n+{content[head]}"}]
 
         def list_release_merge_requests(self, repo_identity: str) -> list:
             if repo_identity != repository.external_identity:
@@ -196,10 +205,13 @@ def main() -> None:
             return []
 
         def list_commits(self, repo_identity: str, branch: str, **kwargs) -> list[CommitInfo]:
-            if repo_identity != repository.external_identity or branch != "main":
+            if repo_identity != repository.external_identity or branch not in ("main", "a" * 40, "b" * 40):
                 raise RuntimeError("冒烟样本禁止查询其他分支")
-            return [CommitInfo(hash="a" * 40, author="冒烟管理员", author_email="isolated@example.invalid",
-                               message="更新内容：\n1. A 正式版分支发布冒烟", committed_at=timezone.now())]
+            selected = CommitInfo(hash="b" * 40, author="冒烟管理员", author_email="isolated@example.invalid",
+                                  message="待发布修复\n更新内容：\n1. A 正式版分支发布冒烟", committed_at=timezone.now())
+            later = CommitInfo(hash="a" * 40, author=selected.author, author_email=selected.author_email,
+                               message="A 后续开发提交", committed_at=timezone.now())
+            return [selected] if branch == selected.hash else [later, selected]
 
         def compare_commits(self, repo_identity: str, base: str, head: str) -> list[CommitInfo]:
             return self.list_commits(repo_identity, head)
@@ -234,7 +246,7 @@ def main() -> None:
         "username": reader.username, "password": password,
         "operator": {"username": owner.username, "role": "manager", "id": str(owner.id)}, "tasks": {},
         "release_flow": {"project_id": str(project.id), "repository_name": repository.name,
-                         "branch": "main", "git_hash": "a" * 40},
+                         "branch": "main", "git_hash": "b" * 40},
         "reading": {"project_id": str(project.id), "project_name": project.name,
                     "repository_id": str(repository.id), "software_name": component.display_name,
                     "release_ids": [str(item.id) for item in reading_releases],

@@ -36,6 +36,7 @@ import { useAppMessage } from '@/hooks/useAppMessage';
 import { parseMdTable, buildMdTable } from '@/utils/markdownTable';
 import { isCheckboxField, isFormalIdentityField, applyCheckboxChange, type MdTableRow } from './components/releaseDocUtils';
 import { CheckboxField, AutoResizeTextarea } from './components/ReleaseDocField';
+import { BranchCommitSelect } from './components/BranchCommitSelect';
 import { FormalChangesPreview } from './components/FormalChangesPreview';
 import { CommitCheckModal } from './components/CommitCheckModal';
 import type { Release, ReleaseType, ChangesPreview, ParsedUpdate, PackageConfig } from '@/types';
@@ -92,6 +93,14 @@ export default function ReleaseCreate() {
   const watchRepository = Form.useWatch('repository', form) as string | undefined;
   const watchReleaseType = (Form.useWatch('release_type', form) as ReleaseType) || 'formal';
   const watchBranch = Form.useWatch('branch', form) as string | undefined;
+  const sourceCommit = Form.useWatch('source_commit', form) as string | undefined;
+  const watchTagName = Form.useWatch('tag_name', form) as string | undefined;
+  const targetTag = watchReleaseType === 'formal' ? watchTagName?.trim() : undefined;
+  const [settledTag, setSettledTag] = useState(targetTag);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledTag(targetTag), 300);
+    return () => window.clearTimeout(timer);
+  }, [targetTag]);
   const sourceReady = !!watchBranch;
 
   const { data: projectData, isLoading: projectsLoading } = useQuery({
@@ -144,11 +153,12 @@ export default function ReleaseCreate() {
   });
 
   // 变更预览：选 branch 后拉取 commits + MRs + parsed_updates（按发布类型取基线 tag）
-  const { data: changesPreview, isLoading: changesLoading } = useQuery<ChangesPreview>({
-    queryKey: ['repository-changes-preview', watchProject, watchRepository, watchBranch, watchReleaseType],
-    queryFn: () =>
-      repositoryApi.previewChanges(watchRepository || '', watchBranch || '', watchReleaseType),
-    enabled: !!watchRepository && !!watchBranch,
+  const { data: changesPreview, isLoading: changesLoading, error: previewError } = useQuery<ChangesPreview>({
+    queryKey: ['repository-changes-preview', watchProject, watchRepository, watchBranch, watchReleaseType, sourceCommit, targetTag],
+    queryFn: () => watchReleaseType === 'formal'
+      ? releaseApi.previewFormalBranch({ project: watchProject!, repository: watchRepository!, branch: watchBranch! }, targetTag, sourceCommit)
+      : repositoryApi.previewChanges(watchRepository || '', watchBranch || '', watchReleaseType),
+    enabled: !!watchProject && !!watchRepository && !!watchBranch && (watchReleaseType !== 'formal' || settledTag === targetTag),
     retry: false,
   });
 
@@ -197,11 +207,12 @@ export default function ReleaseCreate() {
     ).length;
   }, [pendingParsedUpdates, existingUpdateContents]);
 
-  // 选 branch 后自动回填 parsed_updates（仅在首次拉取或切换分支/发布类型时触发）
+  // 只按实际区间回填，显式选择同一 HEAD 时保留人工补充。
   const lastPreviewRef = useRef<string>('');
   useEffect(() => {
     if (!changesPreview) return;
-    const key = `${watchRepository}-${watchBranch}-${watchReleaseType}`;
+    const key = JSON.stringify([watchRepository, watchBranch, watchReleaseType, changesPreview.head_hash,
+      changesPreview.base_git_hash ?? changesPreview.last_tag]);
     if (key === lastPreviewRef.current) return;
     lastPreviewRef.current = key;
     // 切换分支/发布类型后基线 tag 变化，无论新结果是否为空都重置回填，避免旧类型更新项残留
@@ -259,6 +270,7 @@ export default function ReleaseCreate() {
         repository: values.repository as string,
         release_type: values.release_type as ReleaseType,
         branch: values.branch as string,
+        source_commit: values.release_type === 'formal' ? values.source_commit : undefined,
         tag_name: (values.tag_name as string)?.trim() || undefined,
         redmine_url: (values.redmine_url as string)?.trim() || undefined,
         review_context: (values.review_context as string) || '',
@@ -310,7 +322,7 @@ export default function ReleaseCreate() {
   });
 
   const resetSource = () => {
-    form.setFieldsValue({ source_rc: undefined, tag_name: undefined });
+    form.setFieldsValue({ source_rc: undefined, source_commit: undefined, tag_name: undefined });
     tagNameDirtyRef.current = false;
     lastPreviewRef.current = '';
     setUpdates([]);
@@ -468,18 +480,24 @@ export default function ReleaseCreate() {
             <Form.Item name="branch" label="分支" rules={[{ required: true, message: '请选择分支' }]}>
               <SelectField
                 icon={<GitBranch className="h-4 w-4 text-slate-400" style={{ strokeWidth: 1.5 }} />}
+                onChange={() => { form.setFieldValue('source_commit', undefined); }}
                 placeholder="选择分支"
                 loading={branchesLoading}
                 options={branchOptions}
                 hint={
                   branchesErrorMsg
                     ? branchesErrorMsg
-                    : '发布说明将拉取此分支的提交，Tag 使用创建草稿时的分支提交'
+                    : 'Tag 使用创建草稿时确定的发布提交'
                 }
                 error={!!branchesErrorMsg}
               />
             </Form.Item>
 
+            {formReady && watchReleaseType === 'formal' && <Form.Item name="source_commit" label="发布提交" preserve={false}>
+              <BranchCommitSelect project={watchProject!} repository={watchRepository!} branch={watchBranch!} disabled={createMutation.isPending} />
+            </Form.Item>}
+            {previewError && <p role="alert">变更预览失败：{previewError.message}</p>}
+            {changesPreview?.warnings?.map(warning => <p key={warning} className="text-xs text-amber-700">{warning}</p>)}
             {/* 基线信息 */}
             {formReady && changesPreview && (
               <div className="mt-1 grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -493,7 +511,7 @@ export default function ReleaseCreate() {
                 <div className="flex items-center gap-2 rounded-lg border border-cyan-100 bg-cyan-50/30 p-3">
                   <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0 text-cyan-500" style={{ strokeWidth: 1.5 }} />
                   <span className="text-[12px] text-slate-600">
-                    本次基线 HEAD：
+                    本次发布提交：
                     <span className="font-mono text-cyan-600">{changesPreview.head_hash?.slice(0, 12) || '-'}</span>
                   </span>
                 </div>
@@ -1074,8 +1092,8 @@ export default function ReleaseCreate() {
         </Form>
         <CommitCheckModal
             key={commitCheckKey}
-            lastTag={changesPreview?.last_tag ?? null}
-            branch={watchBranch || ''}
+            baseLabel={changesPreview?.last_tag || (watchReleaseType === 'formal' && changesPreview ? '首次正式发布（全部可达历史）' : '无基线 Tag')}
+            headHash={changesPreview?.head_hash || ''}
             commits={changesPreview?.commits || []}
             pendingUpdates={pendingParsedUpdates}
             existingRefs={existingUpdateRefs}

@@ -22,7 +22,7 @@ interface Receipt { body: Record<string, string | number>; contentType: string; 
 const fixture = JSON.parse(readFileSync(process.env.SMOKE_MANIFEST!, 'utf8')) as { password: string; oa_archive: OaSample };
 const sample = fixture.oa_archive;
 const reportDir = process.env.SMOKE_REPORT_DIR!;
-const labels = ['申请人', '软件名称', '软件版本', '接收人', '软件来源', '代码 Git 分支', 'SN', '变更内容', '变更原因', '其他说明'];
+const labels = ['申请人', '软件名称', '软件编号', '软件版本', '接收人', '软件来源', '代码 Git 分支', 'SN', '变更内容', '变更原因', '其他说明'];
 let evidence: Record<string, unknown>;
 let pageErrors: string[];
 
@@ -75,7 +75,7 @@ async function openForm(page: Page, selected: Directory) {
   expect(preparation.request().postDataJSON()).not.toHaveProperty('artifact_id');
   const table = page.getByRole('table', { name: '软件归档申请资料', exact: true });
   await expect(table).toBeVisible();
-  await expect(table.getByRole('rowheader', { name: /软件编号|申请数量/ })).toHaveCount(0);
+  await expect(table.getByRole('rowheader', { name: '申请数量' })).toHaveCount(0);
   await expect(page.getByText(/仅影响本次申请，数量固定/)).toHaveCount(0);
   const alignment = [];
   for (const name of ['申请人', '软件名称', '变更内容']) {
@@ -194,8 +194,8 @@ test('桌面归档完整编辑、字段定位、对象草稿和标签保活，�
   await screenshot(page, 'desktop-header');
   const table = await openForm(page, selected);
   expect((await table.getByRole('rowheader').allTextContents()).map(label => label.replace(' *', ''))).toEqual(labels);
-  expect(await table.getByRole('row').count()).toBe(13);
-  expect(await table.getByRole('cell').count()).toBe(13);
+  expect(await table.getByRole('row').count()).toBe(14);
+  expect(await table.getByRole('cell').count()).toBe(14);
   await expect(page.getByLabel('变更内容', { exact: true })).toHaveValue(sample.changes);
   await expect(page.getByLabel('SN', { exact: true })).toHaveValue(sample.git_hash);
   await expect(page.getByLabel('代码 Git 分支', { exact: true })).toHaveValue(sample.branch);
@@ -218,9 +218,9 @@ test('桌面归档完整编辑、字段定位、对象草稿和标签保活，�
     docCreator: '人工申请人', applyCount: 1, soft_name: '54S_MainControl', soft_version: '手填版本 88.1',
     developer: 'oa.receiver', soft_source: '内部自制', git_svn: 'release/manual-branch',
     sn_code: '人工补充 SN', edit_content: `${sample.changes}\n\n本次申请独立补充长文结尾。`,
-    edit_reason: '修复说明\n保留第二行', other_description: '第一次打包目录独立草稿', soft_number: '',
+    edit_reason: '修复说明\n保留第二行', other_description: '第一次打包目录独立草稿', soft_number: 'OA-EXISTING-001',
   };
-  const fields: [string, string][] = [['申请人', 'docCreator'], ['软件版本', 'soft_version'], ['接收人', 'developer'], ['代码 Git 分支', 'git_svn'], ['SN', 'sn_code'], ['变更内容', 'edit_content'], ['变更原因', 'edit_reason'], ['其他说明', 'other_description']];
+  const fields: [string, string][] = [['申请人', 'docCreator'], ['软件编号', 'soft_number'], ['软件版本', 'soft_version'], ['接收人', 'developer'], ['代码 Git 分支', 'git_svn'], ['SN', 'sn_code'], ['变更内容', 'edit_content'], ['变更原因', 'edit_reason'], ['其他说明', 'other_description']];
   for (const [label, field] of fields) await archiveField(page, label).fill(String(expected[field as keyof typeof expected]));
   await softwareName.click();
   await softwareName.fill('自行填写的软件');
@@ -259,7 +259,8 @@ test('桌面归档完整编辑、字段定位、对象草稿和标签保活，�
   await page.getByRole('button', { name: '关闭并保留草稿', exact: true }).click();
   const saved = await history(page, selected, expected);
   expect(saved.software_archive_id).toEqual({ opaque: { ticket: `archive-${received.count}` } });
-  expect(saved.number_apply_id).toBe(`number-${received.count}`);
+  expect(saved.soft_number).toBe(expected.soft_number);
+  expect(saved.number_apply_id).toBeNull();
   expect((await control()).count).toBe(before + 1);
   evidence.drafts = { isolatedByDirectory: true, keptAcrossTabs: true, successClearedOnlyCurrent: true };
   expect(pageErrors).toEqual([]);
@@ -284,7 +285,7 @@ test('375px 手机缺少randomUUID仍可提交，历史表格和主操作完整�
   await expect(archiveField(page, '接收人')).toBeFocused();
   await archiveField(page, '接收人').fill(sample.username);
   evidence.requiredFocus = '接收人';
-  await expect(page.getByLabel('软件编号', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('软件编号', { exact: true })).toHaveValue('');
   await page.getByLabel('变更原因', { exact: true }).fill('手机确认\n第二行');
   await page.getByLabel('变更内容', { exact: true }).evaluate(element => { element.scrollTop = element.scrollHeight; element.scrollIntoView({ block: 'center' }); });
   await screenshot(page, 'mobile-form-tail', table);

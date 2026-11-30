@@ -42,6 +42,7 @@ class ReleaseRecordSerializer(serializers.ModelSerializer):
         allow_empty=True,
     )
     branch = serializers.CharField(required=False, allow_blank=True)
+    source_commit = serializers.CharField(required=False, write_only=True, max_length=64)
     source_rc = serializers.UUIDField(required=False, allow_null=True, write_only=True)
     package_tasks = serializers.SerializerMethodField()
     review_issue_counts = serializers.SerializerMethodField()
@@ -63,7 +64,7 @@ class ReleaseRecordSerializer(serializers.ModelSerializer):
         fields = [
             "id", "project", "project_name", "repository", "repository_name",
             "version", "tag_name", "redmine_url", "base_tag", "branch", "git_hash",
-            "source_rc", "source_rc_version", "source_rc_tag", "source_rc_git_hash",
+            "source_commit", "source_rc", "source_rc_version", "source_rc_tag", "source_rc_git_hash",
             "base_git_hash", "changes_initialized", "changes_warnings",
             "tag_cleanup_status", "tag_cleaned_at", "tag_cleaned_by", "tag_cleanup_reference", "cleanup_history",
             "release_type", "release_type_display", "status", "status_display", "workflow_instance",
@@ -229,6 +230,8 @@ class ReleaseRecordSerializer(serializers.ModelSerializer):
             校验通过的字典
         """
         if self.instance:
+            if "source_commit" in attrs:
+                raise serializers.ValidationError({"source_commit": "请预览并确认草稿的来源提交变更"})
             for field in ("project", "repository", "release_type"):
                 if field in attrs and attrs[field] != getattr(self.instance, field):
                     raise serializers.ValidationError({field: "草稿不能更换项目、仓库或发布类型，请重新创建"})

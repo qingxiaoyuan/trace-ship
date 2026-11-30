@@ -27,6 +27,14 @@ export interface ChangelogEntry {
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    version: '2026.11.30',
+    date: '2026-11-30',
+    items: [
+      { category: 'feature', text: '正式版可从分支历史选择打 Tag 的提交，草稿中也可改选。系统沿所选提交的历史查找上一个可比较的正式版，草稿改选会显示正式基线到发布提交的变更，也可单独查看草稿新旧提交的差异。' },
+      { category: 'feature', text: 'OA 归档可手填已有软件编号，留空由 OA 申请新号。重试时可修改上次填写的编号。提交响应丢失后，归档历史确认成功会清理本次草稿，再次申请的编号默认留空。' },
+    ],
+  },
+  {
     version: '2026.11.18',
     date: '2026-11-18',
     items: [

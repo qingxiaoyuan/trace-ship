@@ -314,6 +314,8 @@ export interface PreviewMergeRequest {
 
 /** changes-preview 接口返回结构 */
 export interface ChangesPreview {
+  warnings?: string[];
+  base_git_hash?: string;
   last_tag: string | null;
   head_hash: string;
   commits: PreviewCommit[];

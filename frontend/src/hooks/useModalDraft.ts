@@ -7,7 +7,7 @@ interface ModalDraft<T> {
 
 /**
  * 按 draftKey 把弹窗草稿留在本组件内存里。
- * 切换对象不会丢掉另一个对象的草稿；clear 只删除当前 key。
+ * 切换对象会保留各自的草稿；异步提交完成时可指定要清理的 key。
  * 组件卸载后全部丢弃。凭证口令同样只留在内存，直到 clear 或卸载。
  */
 export function useModalDraft<T>(
@@ -43,8 +43,7 @@ export function useModalDraft<T>(
     draftsRef.current.set(key, value);
   }, []);
 
-  const clear = useCallback(() => {
-    const key = activeKeyRef.current;
+  const clear = useCallback((key = activeKeyRef.current) => {
     if (!key) return;
     draftsRef.current.delete(key);
   }, []);
