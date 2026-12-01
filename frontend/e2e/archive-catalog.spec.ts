@@ -116,15 +116,22 @@ test('归档目录按服务端分页并从详情返回原页', async ({ page }) 
   const entries = page.getByRole('main').getByRole('list').getByRole('link');
   await expect(entries).toHaveCount(1);
   const firstPage = await entries.getAttribute('href');
+  const secondPageResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/releases/oa-archives/' && url.searchParams.get('page') === '2';
+  });
   await page.getByRole('navigation', { name: '归档目录分页' }).getByTitle('2', { exact: true }).click();
+  const { data } = await (await secondPageResponse).json();
+  expect(data.page).toBe(2);
+  const secondPath = '/oa-archives/' + data.results[0].id;
+  expect(secondPath).not.toBe(firstPage);
+  const secondPage = secondPath + '?page=2';
   await expect(page).toHaveURL(/page=2$/);
-  await expect(entries).toHaveCount(1);
-  const secondPage = await entries.getAttribute('href');
-  expect(secondPage?.split('?')[0]).not.toBe(firstPage?.split('?')[0]);
+  await expect(entries).toHaveAttribute('href', secondPage);
   await entries.click();
   await page.getByRole('link', { name: '返回归档管理员看板' }).click();
   await expect(page).toHaveURL(/page=2$/);
-  await expect(entries).toHaveAttribute('href', secondPage!);
+  await expect(entries).toHaveAttribute('href', secondPage);
 });
 
 test('超管查看他人发起的发布审批与终态记录', async ({ page }) => {
