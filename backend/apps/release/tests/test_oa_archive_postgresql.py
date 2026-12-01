@@ -254,7 +254,7 @@ def test_失败核对与删除或重复核对竞争原子且保留首次依据(a
     assert len(oa_http.requests) == 1
 
 
-@pytest.mark.parametrize("action", ["改密", "删除"])
+@pytest.mark.parametrize("action", ["改密", "删除"], ids=["reset-password", "delete-account"])
 def test_账号管理等候授予归档身份提交后重新核验(action):
     from apps.account.models import ArchiveAdminGrant, Permission, Role, User, UserRole
 
