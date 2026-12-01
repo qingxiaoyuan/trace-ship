@@ -4,8 +4,9 @@
 提供流程定义、流程实例、审批任务的 RESTful API。
 """
 import uuid
+from functools import cached_property
 
-from django.db.models import Q, Value
+from django.db.models import Prefetch, Q, Value
 from django.db.models.functions import Lower, Replace
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, serializers
@@ -15,7 +16,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.account.models import User
-from apps.project.models import Project
+from apps.project.models import Project, ProjectComponent
 from apps.project.services import visible_project_ids, visible_repository_ids
 from apps.release.services import ReleaseService
 from apps.workflow.models import WorkflowDefinition, WorkflowInstance, WorkflowTask
@@ -32,6 +33,7 @@ from utils.permissions import (
     IsNotProjectMaintainer,
     IsProjectDeveloper,
     IsRepositoryWorkflowEditor,
+    RepositoryAccess,
 )
 from utils.response import error_response, success_response
 from utils.viewsets import StandardModelViewSet, StandardReadOnlyModelViewSet
@@ -95,6 +97,10 @@ class WorkflowDefinitionViewSet(StandardModelViewSet):
     ordering_fields = ["created_at", "updated_at"]
     ordering = ["-created_at"]
 
+    @cached_property
+    def repository_access(self):
+        return RepositoryAccess(self.request.user)
+
     def get_serializer_class(self):
         """列表使用精简序列化器"""
         if self.action == "list":
@@ -109,12 +115,18 @@ class WorkflowDefinitionViewSet(StandardModelViewSet):
         queryset = WorkflowDefinition.objects.select_related(
             "project", "repository", "repository__created_by", "created_by"
         )
-        return queryset.filter(id__in=visible_workflow_definitions(user).values("id"))
+        return queryset.filter(id__in=visible_workflow_definitions(user).values("id")).prefetch_related(
+            Prefetch(
+                "repository__project_components",
+                queryset=ProjectComponent.objects.only("project_id", "repository_id", "is_active").order_by(),
+                to_attr="_access_components",
+            )
+        )
 
     def get_permissions(self):
         """写操作仅仓库创建者（超管放行）"""
         if self.action in ["update", "partial_update"]:
-            return [IsAuthenticated(), IsRepositoryWorkflowEditor(), IsNotOnlyProjectMaintainer()]
+            return [IsAuthenticated(), IsRepositoryWorkflowEditor()]
         if self.action in ("create", "destroy"):
             return [IsAuthenticated(), IsNotOnlyProjectMaintainer()]
         return super().get_permissions()

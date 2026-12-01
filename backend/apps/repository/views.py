@@ -8,13 +8,14 @@ from typing import Any
 
 from django.db.models import Count, Prefetch, Q
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import filters, permissions, serializers
+from rest_framework import filters, serializers
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from apps.project.models import Project, ProjectComponent
+from apps.project.models import ProjectComponent
 from apps.project.services import visible_project_ids, visible_repository_ids
 from apps.release.services import ReleaseService, VersionCalculator, list_tags_cached
 from apps.repository.models import CommitRecord, Repository
@@ -23,8 +24,8 @@ from apps.repository.serializers import (
     RepositoryListSerializer,
     RepositorySerializer,
 )
-from apps.repository.services import RepositoryService
-from utils.permissions import IsNotOnlyProjectMaintainer, IsProjectDeveloper, IsProjectManager, IsProjectTester
+from apps.repository.services import RepositoryDeletionConflict, RepositoryService
+from utils.permissions import IsProjectTester, RepositoryAccess, RepositoryWritePermission
 from utils.provider.exceptions import ProviderError
 from utils.response import error_response, success_response
 from utils.viewsets import StandardModelViewSet, StandardReadOnlyModelViewSet
@@ -32,50 +33,14 @@ from utils.viewsets import StandardModelViewSet, StandardReadOnlyModelViewSet
 logger = logging.getLogger(__name__)
 
 
-def _has_global_repository_manage(user) -> bool:
-    """判断用户是否具有仓库目录维护权限；数据范围仍由可见仓库过滤。"""
-    return bool(
-        user.is_superuser
-        or user.user_roles.filter(role__permissions__code="repository.manage").exists()
-    )
-
-
-class CanManageRepository(permissions.BasePermission):
-    """仓库管理员，或仓库所关联项目的管理员，可以维护可见仓库。"""
-
-    message = "没有维护该仓库的权限"
-
-    def has_permission(self, request, view) -> bool:
-        if not request.user or not request.user.is_authenticated:
-            return False
-        if _has_global_repository_manage(request.user):
-            return True
-        if view.action != "create":
-            return True
-        project_id = request.data.get("project")
-        if not project_id:
-            self.message = "从仓库目录独立登记仓库需要“管理仓库”权限"
-            return False
-        project = Project.objects.filter(id=project_id).first()
-        return IsProjectManager()._check(project, request.user)
-
-    def has_object_permission(self, request, view, obj) -> bool:
-        if _has_global_repository_manage(request.user):
-            return True
-        manager_permission = IsProjectManager()
-        return any(
-            manager_permission._check(component.project, request.user)
-            for component in obj.project_components.select_related("project")
-        )
-
-
 class RepositoryViewSet(StandardModelViewSet):
     """
     仓库管理视图集
 
-    - 项目管理员可创建/修改/删除仓库
+    - 创建者可同步与维护自己的仓库，登记和项目关联另行授权
+    - 仓库管理员、关联项目管理员可维护可见仓库
     - 项目开发人员可执行测试、同步等操作
-    - 普通成员仅可查看自己参与项目的仓库
+    - 普通成员可查看本人创建的仓库和自己参与项目所关联的仓库
     """
 
     queryset = Repository.objects.all()
@@ -165,23 +130,19 @@ class RepositoryViewSet(StandardModelViewSet):
         return context
 
     def get_permissions(self):
-        """
-        写操作需项目管理员，测试/同步需项目开发人员
-
-        Returns:
-            权限实例列表
-        """
-        if self.action in ["create", "update", "partial_update", "destroy", "delete_tag"]:
-            return [IsAuthenticated(), CanManageRepository(), IsNotOnlyProjectMaintainer()]
-        if self.action in ["test", "sync_commits", "sync_branches"]:
-            return [IsAuthenticated(), IsProjectDeveloper()]
+        if self.action == "create" or self.action in RepositoryWritePermission.actions:
+            return [IsAuthenticated(), RepositoryWritePermission()]
         return super().get_permissions()
 
     def retrieve(self, request: Request, *args, **kwargs) -> Response:
-        """查询单个仓库详情"""
         instance = self.get_object()
-        serializer = self.get_serializer(instance)
-        return success_response(serializer.data)
+        access = RepositoryAccess(request.user)
+        instance.can_sync_branches = access.can_sync_branches(instance)
+        instance.can_test_connection = instance.can_sync_branches
+        instance.can_sync_commits = access.can_sync_commits(instance)
+        instance.can_manage = access.can_manage(instance)
+        instance.can_delete = access.can_delete(instance)
+        return success_response(self.get_serializer(instance).data)
 
     def create(self, request: Request, *args, **kwargs) -> Response:
         """创建仓库"""
@@ -202,10 +163,16 @@ class RepositoryViewSet(StandardModelViewSet):
     def destroy(self, request: Request, *args, **kwargs) -> Response:
         """删除仓库"""
         instance = self.get_object()
-        from apps.release.oa_submission import locked_archive_parent
 
-        with locked_archive_parent(instance):
-            self.perform_destroy(instance)
+        def authorize(locked: Repository) -> None:
+            if not visible_repository_ids(request.user).filter(pk=locked.pk).exists():
+                raise NotFound("仓库不存在或不可见")
+            self.check_object_permissions(request, locked)
+
+        try:
+            RepositoryService.delete_repository(instance, authorize)
+        except RepositoryDeletionConflict as exc:
+            return error_response(40901, str(exc), status_code=409)
         return success_response(None, message="删除成功")
 
     @action(detail=True, methods=["post"])
@@ -241,7 +208,9 @@ class RepositoryViewSet(StandardModelViewSet):
         """
         repo = self.get_object()
         try:
-            branches = RepositoryService.list_branches(repo, request.user)
+            branches = RepositoryService.list_branches(
+                repo, request.user, allow_sync=RepositoryAccess(request.user).can_sync_branches(repo),
+            )
             return success_response(branches)
         except Exception as exc:
             return error_response(50000, f"获取分支失败: {exc}", status_code=500)
@@ -295,7 +264,7 @@ class RepositoryViewSet(StandardModelViewSet):
         删除仓库标签
 
         远端 tag 与本地缓存一并删除；远端已不存在时幂等成功。
-        仅项目管理员可操作。
+        按仓库维护权限操作，删除前核验发布引用。
 
         Args:
             request: DRF Request，body 需包含 tag_name
@@ -359,6 +328,8 @@ class RepositoryViewSet(StandardModelViewSet):
         try:
             result = RepositoryService.sync_commits(repo, branch, request.user)
             return success_response(result)
+        except PermissionDenied:
+            raise
         except Exception as exc:
             return error_response(50000, f"同步失败: {exc}", status_code=500)
 

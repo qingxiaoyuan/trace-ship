@@ -31,7 +31,6 @@ import { PermissionAlert } from '@/components/PermissionAlert';
 import { workflowApi } from '@/api/workflow';
 import { accountApi } from '@/api/account';
 import { useAppMessage } from '@/hooks/useAppMessage';
-import { useAuthStore } from '@/stores/authStore';
 import type {
   Repository,
   WorkflowDefinition,
@@ -124,10 +123,6 @@ function approverDisplay(apr: WorkflowApproverConfig, usersData?: { results: { i
 export function WorkflowTab({ repository, active = true }: WorkflowTabProps) {
   const queryClient = useQueryClient();
   const { message } = useAppMessage();
-  const user = useAuthStore((state) => state.user);
-
-  // 仅仓库创建者（及超管）可编辑审批节点
-  const canManage = !!user && (user.is_superuser || user.id === repository.created_by);
 
   const [boundRepoId, setBoundRepoId] = useState(repository.id);
   const [editOpen, setEditOpen] = useState(false);
@@ -149,10 +144,12 @@ export function WorkflowTab({ repository, active = true }: WorkflowTabProps) {
     enabled: active && !!repository.id,
   });
 
+  const canManage = !error && !!data?.results.find((definition) => definition.id === editingDef?.id)?.can_edit;
+
   const { data: usersData } = useQuery({
     queryKey: ['users-for-workflow'],
     queryFn: () => accountApi.getUsers({ page_size: 1000 }),
-    enabled: active && editOpen,
+    enabled: active && canManage && editOpen,
   });
 
   // 同一组件切到另一个仓库时丢掉上一份审批草稿，避免把 A 的节点保存到 B。
@@ -268,7 +265,7 @@ export function WorkflowTab({ repository, active = true }: WorkflowTabProps) {
 
   /** 保存：有变更才提交 */
   const handleSave = async () => {
-    if (!editingDef) return;
+    if (!canManage || !editingDef) return;
     if (nodes.some((node, index) => node.node_type === 'ai_review' && !nodes.slice(index + 1).some((next) => next.node_type !== 'ai_review'))) {
       message.error('AI 审查节点后必须有人工审批节点');
       return;
@@ -338,7 +335,7 @@ export function WorkflowTab({ repository, active = true }: WorkflowTabProps) {
                   >
                     预览
                   </button>
-                  {canManage && (
+                  {!error && def.can_edit && (
                     <button
                       onClick={() => openEdit(def)}
                       className="rounded-lg border border-indigo-100 bg-indigo-50/40 px-3 py-1.5 text-[12px] font-medium text-slate-600 transition-colors hover:border-indigo-300 hover:bg-white hover:text-indigo-600"
@@ -356,9 +353,9 @@ export function WorkflowTab({ repository, active = true }: WorkflowTabProps) {
       {/* 大号编辑弹窗 */}
       <TsModal
         title={`编辑审批节点 · ${editingDef?.name || ''}`}
-        subtitle="流程为仓库内置，仅仓库创建者可调整审批节点与审批人"
+        subtitle="调整此流程的审批节点与审批人"
         titleIcon={<Workflow className="h-[18px] w-[18px]" style={{ strokeWidth: 1.5 }} />}
-        open={editOpen}
+        open={canManage && editOpen}
         onCancel={handleCancelEdit}
         width={1120}
         confirmLoading={saving}

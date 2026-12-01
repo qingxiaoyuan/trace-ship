@@ -1,4 +1,8 @@
 import { KeyRound, ShieldCheck } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Button } from 'antd';
+import { repositoryApi } from '@/api/repository';
+import type { NormalizedError } from '@/api/request';
 import type { Repository } from '@/types';
 
 interface CredentialTabProps {
@@ -17,6 +21,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 /** 凭证配置 Tab：展示仓库的凭证模式与连接状态 */
 export function CredentialTab({ repo }: CredentialTabProps) {
+  const queryClient = useQueryClient();
+  const connection = useMutation<Awaited<ReturnType<typeof repositoryApi.testRepository>>, NormalizedError, string>({
+    mutationFn: repositoryApi.testRepository,
+    onSettled: (_, __, repoId) => queryClient.invalidateQueries({ queryKey: ['repository', repoId] }),
+  });
   const isHealthy = repo.health_status === 'healthy';
   const healthText = repo.health_status === 'healthy' ? '正常' : repo.health_status === 'unhealthy' ? '异常' : '未知';
   const healthCls = repo.health_status === 'healthy'
@@ -56,10 +65,14 @@ export function CredentialTab({ repo }: CredentialTabProps) {
             <ShieldCheck className="h-4 w-4" strokeWidth={1.5} />
           </div>
           <h4 className="text-[14px] font-semibold text-slate-900">连接状态</h4>
+          {repo.can_test_connection && (
+            <Button className="ml-auto" size="small" loading={connection.isPending}
+              onClick={() => connection.mutate(repo.id)}>测试连接</Button>
+          )}
         </div>
         <div className="space-y-2 text-[12px]">
           <Row label="最近同步">{repo.last_sync_at ? repo.last_sync_at.replace('T', ' ').slice(0, 16) : '-'}</Row>
-          <Row label="状态">
+          <Row label={connection.isError ? '最近记录的状态' : '状态'}>
             <span className={`inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${healthCls}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${isHealthy ? 'bg-emerald-500' : repo.health_status === 'unhealthy' ? 'bg-rose-500' : 'bg-slate-400'}`} />
               {healthText}
@@ -68,6 +81,20 @@ export function CredentialTab({ repo }: CredentialTabProps) {
           <Row label="默认分支">
             <span className="font-mono">{repo.default_branch || '-'}</span>
           </Row>
+          {repo.can_test_connection && connection.data && (
+            <p role="status" className={connection.data.connected ? 'text-emerald-700' : 'text-rose-600'}>
+              {connection.data.detail || (connection.data.connected ? '连接成功' : '连接失败')}
+            </p>
+          )}
+          {repo.can_test_connection && connection.error && (
+            <div>
+              <p role="status" className="text-rose-600">
+                {connection.error.status ? connection.error.friendlyMessage : '未收到连接测试结果，请刷新查看最近记录的状态。'}
+              </p>
+              <Button type="link" size="small"
+                onClick={() => queryClient.invalidateQueries({ queryKey: ['repository', repo.id] })}>刷新状态</Button>
+            </div>
+          )}
         </div>
       </div>
 

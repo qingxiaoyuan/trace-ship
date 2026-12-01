@@ -146,7 +146,7 @@ class RepositoryCredentialLoan(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     repository = models.ForeignKey(
-        "repository.Repository", on_delete=models.CASCADE,
+        "repository.Repository", on_delete=models.PROTECT,
         related_name="credential_loans", verbose_name="仓库",
     )
     credential = models.ForeignKey(

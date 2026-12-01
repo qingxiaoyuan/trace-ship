@@ -45,8 +45,10 @@ TEST_NODES = (
     "apps/system/tests/test_ai_settings.py::test_postgresql_review_snapshot_waits_for_complete_model_save",
     "apps/package/tests/test_release_repackage_postgresql.py",
     "apps/release/tests/test_oa_archive_postgresql.py",
+    "apps/repository/tests/test_views.py::test_postgresql_delete_waits_for_new_dependency",
+    "apps/repository/tests/test_views.py::test_postgresql_delete_rechecks_visibility",
 )
-EXPECTED_TESTS = 36
+EXPECTED_TESTS = 41
 
 
 def validate_junit(path: Path) -> dict[str, int]:

@@ -55,7 +55,7 @@ class GitLabProvider(GitProvider):
         # 复用同一 provider 时用锁串行化底层 HTTP 调用，避免连接池/响应头竞争
         self._request_lock = threading.Lock()
 
-    def _request(self, method: str, path: str, **kwargs):
+    def _request(self, method: str, path: str, *, timeout=30, **kwargs):
         """
         发送 GitLab API 请求
 
@@ -75,9 +75,14 @@ class GitLabProvider(GitProvider):
         url = f"{self.base_api}{path}"
         try:
             with self._request_lock:
-                resp = self.session.request(method, url, timeout=30, **kwargs)
-        except requests.RequestException as exc:
-            raise ConnectionError(f"GitLab 请求失败: {exc}") from exc
+                resp = self.session.request(method, url, timeout=timeout, **kwargs)
+        except requests.Timeout as exc:
+            raise ConnectionError("GitLab 请求超时") from exc
+        except requests.exceptions.InvalidHeader:
+            raise AuthenticationError("GitLab 请求头格式无效，请检查凭证配置") from None
+        except requests.RequestException:
+            # 传输异常可能包含认证头、代理凭证或请求地址，不向调用方传播原文。
+            raise ConnectionError("GitLab 连接失败，请检查服务地址和网络") from None
 
         try:
             resp.raise_for_status()
@@ -146,7 +151,7 @@ class GitLabProvider(GitProvider):
 
     def test_connection(self) -> bool:
         """测试 GitLab 连通性"""
-        resp = self._request("GET", "/user")
+        resp = self._request("GET", "/user", timeout=(5, 10))
         return resp.status_code == 200
 
     @classmethod

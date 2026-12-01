@@ -51,6 +51,11 @@ TEST_CASES = (
     "test_同一前次确认的并发新申请仅发送一次且保留全部历史[directory-missing-checked_no_order]",
     "test_失败核对与删除或重复核对竞争原子且保留首次依据[directory-delete]",
     "test_失败核对与删除或重复核对竞争原子且保留首次依据[directory-confirm]",
+    "test_postgresql_delete_waits_for_new_dependency[draft]",
+    "test_postgresql_delete_waits_for_new_dependency[package_config]",
+    "test_postgresql_delete_waits_for_new_dependency[credential_loan]",
+    "test_postgresql_delete_rechecks_visibility[membership]",
+    "test_postgresql_delete_rechecks_visibility[component]",
 )
 
 
@@ -67,6 +72,8 @@ def test_postgresql_scope_includes_all_required_cases() -> None:
         "apps/system/tests/test_ai_settings.py::test_postgresql_review_snapshot_waits_for_complete_model_save",
         "apps/package/tests/test_release_repackage_postgresql.py",
         "apps/release/tests/test_oa_archive_postgresql.py",
+        "apps/repository/tests/test_views.py::test_postgresql_delete_waits_for_new_dependency",
+        "apps/repository/tests/test_views.py::test_postgresql_delete_rechecks_visibility",
     )
     assert len(TEST_CASES) == postgresql.EXPECTED_TESTS
 
@@ -98,7 +105,7 @@ def test_postgresql_rejects_any_unfinished_or_failing_test(tmp_path: Path, outco
         postgresql.validate_junit(report)
 
 
-@pytest.mark.parametrize("count", [0, 1, 7, 9, 10, 11, 12, 13, 14, 16, 20, 22, 23, 24, 25, 26, len(TEST_CASES) - 1, len(TEST_CASES) + 1])
+@pytest.mark.parametrize("count", [0, 1, 7, 9, 10, 11, 12, 13, 14, 16, 20, 22, 23, 24, 25, 26, 36, len(TEST_CASES) - 1, len(TEST_CASES) + 1])
 def test_postgresql_rejects_missing_or_unexpected_execution_count(tmp_path: Path, count: int) -> None:
     """空报告、漏执行和意外范围都必须失败，不能只相信 JUnit 的 tests 汇总值。"""
     report = tmp_path / "junit.xml"

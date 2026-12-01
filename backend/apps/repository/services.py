@@ -3,16 +3,20 @@
 
 封装仓库连通性测试、分支/commit 查询、提交同步等业务逻辑。
 """
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 from django.db import transaction
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied
 
+from apps.project.services import effective_maintainer_memberships
 from apps.release.services import VersionCalculator
 from apps.repository.models import CommitRecord, Repository, RepositoryBranch, RepositoryTag
 from utils.commit_reviewer import CommitReviewer
-from utils.provider.base import CommitInfo
+from utils.provider.base import BranchInfo, CommitInfo, GitProvider
 from utils.provider.credential_resolver import resolve_credential
 from utils.provider.exceptions import NotFoundError, ProviderError
 from utils.provider.factory import get_provider
@@ -21,10 +25,37 @@ from utils.provider.factory import get_provider
 STALE_BRANCH_DAYS = 90
 
 
+class RepositoryDeletionConflict(Exception):
+    """业务引用仍在使用仓库，无法物理删除。"""
+
+
 class RepositoryService:
     """
     仓库相关业务逻辑封装
     """
+
+    @staticmethod
+    @transaction.atomic
+    def delete_repository(repo: Repository, authorize: Callable[[Repository], None]) -> None:
+        """先锁仓库和组件，复核当前数据范围后再检查归档、凭证与发布依赖。"""
+        from apps.credential.models import RepositoryCredentialLoan
+        from apps.release.oa_submission import guard_archive_parent_delete
+
+        try:
+            repo = Repository.objects.select_for_update().get(pk=repo.pk)
+        except Repository.DoesNotExist as exc:
+            raise NotFound("仓库已删除") from exc
+        list(repo.project_components.order_by("pk").select_for_update().values_list("pk", flat=True))
+        authorize(repo)
+        guard_archive_parent_delete(repo)
+        if repo.releases.exists() or repo.package_tasks.exists() or repo.releaseversionclaim_set.exists():
+            raise RepositoryDeletionConflict("仓库仍有发布记录、版本占用或打包任务，无法删除")
+        try:
+            repo.delete()
+        except ProtectedError as exc:
+            if any(isinstance(obj, RepositoryCredentialLoan) for obj in exc.protected_objects):
+                raise RepositoryDeletionConflict("仓库有凭证借用历史，无法删除") from exc
+            raise RepositoryDeletionConflict("仓库仍有打包配置或其他关联记录，请先解除关联") from exc
 
     @staticmethod
     def normalize_physical_identity(url: str, external_identity: str = "") -> tuple[str, str]:
@@ -109,6 +140,8 @@ class RepositoryService:
             cred_data = resolve_credential(repo, request_user)
             provider = get_provider(repo.vendor, RepositoryService._resolve_server_url(repo), cred_data)
             connected = provider.test_connection()
+            if not connected:
+                raise ProviderError("连接测试失败")
             repo.health_status = "healthy"
             repo.save(update_fields=["health_status", "updated_at"])
             _log_result("success")
@@ -118,45 +151,47 @@ class RepositoryService:
             repo.save(update_fields=["health_status", "updated_at"])
             _log_result("failure", str(exc), getattr(exc, "diagnostic", None))
             return {"connected": False, "detail": str(exc)}
-        except Exception as exc:
+        except Exception:
             repo.health_status = "unhealthy"
             repo.save(update_fields=["health_status", "updated_at"])
-            _log_result("failure", str(exc))
-            return {"connected": False, "detail": f"连接异常: {exc}"}
+            detail = "仓库连接测试异常，请检查凭证与服务配置"
+            _log_result("failure", detail)
+            return {"connected": False, "detail": detail}
 
     @staticmethod
-    def list_branches(repo: Repository, request_user=None) -> list[dict]:
+    def list_branches(repo: Repository, request_user=None, *, allow_sync: bool = True) -> list[dict]:
         """
         获取仓库分支列表（本地优先，为空时自动从远端同步）
 
-        分支数据正常由 ``sync_branches`` 同步落库；若本地无数据
-        （如仓库新建后尚未手动同步），自动从远端拉取一次并落库，
-        避免新建发布等场景分支下拉为空。
+        本地无分支时从远端读取。具备同步权限时一并更新缓存，
+        只读用户直接取得远端分支，不写分支及 Tag。
 
         Args:
             repo: Repository 实例
-            request_user: 当前请求用户（自动同步时用于解析凭证）
+            request_user: 当前请求用户，用于解析凭证
+            allow_sync: 本地无数据时是否允许同步入库
 
         Returns:
             分支信息字典列表
         """
         branches = repo.branches.order_by("-is_default", "-last_commit_at", "name")
-        if not branches.exists() and repo.repo_type == "git":
-            # 本地无分支数据，自动从远端同步一次；同步失败时异常向上抛出，
-            # 由视图层返回可读错误，而不是静默返回空列表
-            RepositoryService.sync_branches(repo, request_user)
-            branches = repo.branches.order_by("-is_default", "-last_commit_at", "name")
-        return [
-            {
-                "name": b.name,
-                "is_default": b.is_default,
-                "last_commit_hash": b.last_commit_hash,
-                "last_commit_author": b.last_commit_author,
-                "last_commit_message": b.last_commit_message,
-                "last_commit_at": b.last_commit_at.isoformat() if b.last_commit_at else None,
-            }
-            for b in branches
-        ]
+        rows = branches.values("name", "is_default", "last_commit_hash", "last_commit_author",
+                               "last_commit_message", "last_commit_at")
+        if repo.repo_type == "git" and not rows.exists():
+            if allow_sync:
+                RepositoryService.sync_branches(repo, request_user)
+            else:
+                # 只读用户仍可看远端分支；浏览列表不会改写分支或 Tag 缓存。
+                credential = resolve_credential(repo, request_user)
+                provider = get_provider(repo.vendor, RepositoryService._resolve_server_url(repo), credential)
+                rows = RepositoryService._active_branches(repo, provider, provider.list_branches(repo.external_identity))
+                rows.sort(key=lambda row: (
+                    not row["is_default"],
+                    -row["last_commit_at"].timestamp() if row["last_commit_at"] else float("inf"),
+                    row["name"],
+                ))
+        return [{**row, "last_commit_at": row["last_commit_at"].isoformat() if row["last_commit_at"] else None}
+                for row in rows]
 
     @staticmethod
     def sync_branches(repo: Repository, request_user=None) -> dict:
@@ -185,16 +220,36 @@ class RepositoryService:
         provider = get_provider(repo.vendor, RepositoryService._resolve_server_url(repo), cred_data)
         branches = provider.list_branches(repo.external_identity)
 
+        rows = RepositoryService._active_branches(repo, provider, branches)
+        remote_names = {row["name"] for row in rows}
+        for row in rows:
+            RepositoryBranch.objects.update_or_create(repository=repo, name=row["name"], defaults=row)
+
+        # 删除远端已不存在的分支，保持与远端一致
+        if remote_names:
+            RepositoryBranch.objects.filter(repository=repo).exclude(name__in=remote_names).delete()
+        else:
+            RepositoryBranch.objects.filter(repository=repo).delete()
+
+        # 同步扫描 tag：仅版本规则正则匹配上的入库
+        tag_result = RepositoryService.sync_tags(repo, provider=provider)
+
+        return {
+            "synced_count": len(rows),
+            "total": len(branches),
+            "tag_synced_count": tag_result["synced_count"],
+            "tag_total": tag_result["total"],
+        }
+
+    @staticmethod
+    def _active_branches(repo: Repository, provider: GitProvider, branches: list[BranchInfo]) -> list[dict]:
+        """筛选活跃分支并补全提交信息，读取和同步使用同一份分支数据。"""
         stale_before = timezone.now() - timedelta(days=STALE_BRANCH_DAYS)
-        remote_names: set = set()
-        synced_count = 0
+        rows = []
         for b in branches:
-            # 跳过 stale 分支（默认分支始终保留），与 GitLab「活跃分支」口径一致；
-            # 被跳过的分支不进入 remote_names，会随下方清理逻辑从本地删除
+            # 默认分支始终保留，其余仅返回最近活跃的分支。
             if not b.is_default and b.last_commit_at and b.last_commit_at < stale_before:
                 continue
-            remote_names.add(b.name)
-            synced_count += 1
             author = b.last_commit_author
             committed_at = b.last_commit_at
             message = b.last_commit_message
@@ -207,33 +262,11 @@ class RepositoryService:
                     message = message or ci.message
                 except Exception:
                     pass
-            RepositoryBranch.objects.update_or_create(
-                repository=repo,
-                name=b.name,
-                defaults={
-                    "is_default": b.is_default,
-                    "last_commit_hash": b.last_commit_hash or "",
-                    "last_commit_author": author or "",
-                    "last_commit_message": message or "",
-                    "last_commit_at": committed_at,
-                },
-            )
-
-        # 删除远端已不存在的分支，保持与远端一致
-        if remote_names:
-            RepositoryBranch.objects.filter(repository=repo).exclude(name__in=remote_names).delete()
-        else:
-            RepositoryBranch.objects.filter(repository=repo).delete()
-
-        # 同步扫描 tag：仅版本规则正则匹配上的入库
-        tag_result = RepositoryService.sync_tags(repo, provider=provider)
-
-        return {
-            "synced_count": synced_count,
-            "total": len(branches),
-            "tag_synced_count": tag_result["synced_count"],
-            "tag_total": tag_result["total"],
-        }
+            rows.append({
+                "name": b.name, "is_default": b.is_default, "last_commit_hash": b.last_commit_hash or "",
+                "last_commit_author": author or "", "last_commit_message": message or "", "last_commit_at": committed_at,
+            })
+        return rows
 
     @staticmethod
     def sync_tags(repo: Repository, request_user=None, provider=None) -> dict:
@@ -411,10 +444,21 @@ class RepositoryService:
         """
         branch = branch or repo.default_branch
         commits = RepositoryService.list_commits(repo, branch, request_user)
+        return RepositoryService._store_synced_commits(repo, branch, commits, request_user)
 
+    @staticmethod
+    @transaction.atomic
+    def _store_synced_commits(repo: Repository, branch: str, commits: list[CommitInfo], request_user) -> dict:
+        """串行写入同一仓库的提交，在修改归属和审查结果前核验整批记录。"""
+        Repository.objects.select_for_update(no_key=True).only("pk").get(pk=repo.pk)
         # 提交归属项目：取仓库首个启用组件所在项目，未关联项目时为空
-        component = repo.project_components.filter(is_active=True).select_related("project").first()
-        project = component.project if component else None
+        project_id = repo.sync_project_id()
+        if request_user is not None:
+            readonly_projects = effective_maintainer_memberships(request_user).values("project_id")
+            if readonly_projects.filter(project_id=project_id).exists() or repo.commits.filter(
+                commit_hash__in=[commit.hash for commit in commits], project_id__in=readonly_projects,
+            ).exists():
+                raise PermissionDenied("本次同步会修改维保项目的提交记录，维保人员仅可查看")
 
         synced_count = 0
         illegal_count = 0
@@ -428,7 +472,7 @@ class RepositoryService:
                 repository=repo,
                 commit_hash=commit.hash,
                 defaults={
-                    "project": project,
+                    "project_id": project_id,
                     "author": commit.author,
                     "author_email": commit.author_email or "",
                     "message": commit.message,

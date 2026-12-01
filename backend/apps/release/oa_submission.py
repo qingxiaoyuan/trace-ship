@@ -148,20 +148,22 @@ def locked_archive_task(task: PackageTask) -> Iterator[PackageTask]:
         yield task
 
 
+def guard_archive_parent_delete(instance: Repository | Project) -> None:
+    """调用方已锁定可能被父级删除影响的仓库。"""
+    if isinstance(instance, Repository):
+        protected = OaArchiveApplication.objects.filter(protected_release__repository=instance)
+    else:
+        protected = OaArchiveApplication.objects.filter(protected_release__project=instance)
+    if protected.exists():
+        raise ValidationError({"detail": "已有 OA 归档申请正在发送、已发起、结果未确认或失败尚未核对，不能级联删除来源记录"})
+
+
 @contextmanager
-def locked_archive_parent(instance: Repository | Project) -> Iterator[None]:
-    """父级删除同样先锁仓库，不能通过级联绕过归档来源保护。"""
+def locked_archive_project(project: Project) -> Iterator[None]:
     with transaction.atomic():
-        if isinstance(instance, Repository):
-            repositories = Repository.objects.filter(pk=instance.pk)
-            protected = OaArchiveApplication.objects.filter(protected_release__repository=instance)
-        else:
-            repositories = Repository.objects.filter(releases__project=instance).distinct()
-            protected = OaArchiveApplication.objects.filter(protected_release__project=instance)
-        ids = list(repositories.values_list("pk", flat=True))
+        ids = Repository.objects.filter(releases__project=project).values("pk")
         list(Repository.objects.filter(pk__in=ids).order_by("pk").select_for_update(no_key=True))
-        if protected.exists():
-            raise ValidationError({"detail": "已有 OA 归档申请正在发送、已发起、结果未确认或失败尚未核对，不能级联删除来源记录"})
+        guard_archive_parent_delete(project)
         yield
 
 
