@@ -11,6 +11,7 @@ export const CommitList = lazy(() => import('@/pages/Commit/Review'));
 export const CommitDetail = lazy(() => import('@/pages/Commit/Detail'));
 export const PackageTask = lazy(() => import('@/pages/Package'));
 export const PackageImage = lazy(() => import('@/pages/PackageImage'));
+export const ArchiveCatalog = lazy(() => import('@/pages/ArchiveCatalog'));
 export const Workflow = lazy(() => import('@/pages/Workflow'));
 export const ReleaseBoard = lazy(() => import('@/pages/Release/Board'));
 export const ReleaseCreate = lazy(() => import('@/pages/Release/Create'));

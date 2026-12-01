@@ -45,4 +45,5 @@ RUN chmod +x /entrypoint.sh
 EXPOSE 8000
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["gunicorn", "config.wsgi:application", "-b", "0.0.0.0:8000", "-w", "4", "--timeout", "120"]
+# gthread 独立维持 worker 心跳，传输大文件期间继续监测进程存活。
+CMD ["gunicorn", "--worker-class", "gthread", "--threads", "1", "config.wsgi:application", "-b", "0.0.0.0:8000", "-w", "4", "--timeout", "120"]

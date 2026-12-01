@@ -132,6 +132,10 @@ export function TopHeader() {
       return;
     }
     const [section, detail] = location.pathname.split('/').filter(Boolean);
+    if (detail && (section === 'oa-archives' || section === 'workflows')) {
+      navigate({ pathname: `/${section}`, search: location.search }, { replace: true });
+      return;
+    }
     const listSections = ['projects', 'repositories', 'credentials', 'commits', 'releases', 'packages', 'workflows'];
     const fallback = detail && listSections.includes(section) && !(maintainer && section === 'releases')
       ? `/${section}` : '/dashboard';

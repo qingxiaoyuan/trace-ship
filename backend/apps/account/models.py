@@ -54,6 +54,23 @@ class User(AbstractUser):
         """返回用户显示名或用户名"""
         return self.nickname or self.username
 
+    @property
+    def is_archive_admin(self) -> bool:
+        return hasattr(self, "archive_admin_grant")
+
+
+class ArchiveAdminGrant(models.Model):
+    """独立存储超管授予的全局身份，普通角色编辑不会改写该授权。"""
+
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, primary_key=True, related_name="archive_admin_grant",
+        verbose_name="归档管理员",
+    )
+
+    class Meta:
+        db_table = "archive_admin_grant"
+        verbose_name = "归档管理员"
+
 
 class Permission(models.Model):
     """

@@ -26,6 +26,7 @@ export interface AccountUser {
   ldap_dn?: string;
   is_active: boolean;
   is_superuser: boolean;
+  is_archive_admin?: boolean;
   roles: AccountRoleBrief[];
   last_login?: string | null;
   created_at: string;

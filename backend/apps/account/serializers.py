@@ -4,9 +4,10 @@
 负责 User、Role、Permission 以及登录、用户信息、菜单等 DTO 的序列化与校验。
 """
 
+from django.db import transaction
 from rest_framework import serializers
 
-from apps.account.models import Permission, Role, User
+from apps.account.models import ArchiveAdminGrant, Permission, Role, User
 
 
 class RoleBriefSerializer(serializers.ModelSerializer):
@@ -50,7 +51,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = [
             "id", "username", "nickname", "email", "phone",
             "source", "ldap_dn", "department", "is_active",
-            "is_superuser", "roles", "last_login", "created_at", "updated_at",
+            "is_superuser", "is_archive_admin", "roles", "last_login", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "last_login", "created_at", "updated_at"]
 
@@ -83,6 +84,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
         role_ids: 角色 UUID 列表，仅写入
     """
 
+    is_archive_admin = serializers.BooleanField(required=False)
     password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     role_ids = serializers.ListField(child=serializers.UUIDField(), write_only=True, required=False)
 
@@ -90,7 +92,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             "id", "username", "password", "nickname", "email", "phone",
-            "source", "department", "is_active", "is_superuser", "role_ids",
+            "source", "department", "is_active", "is_superuser", "is_archive_admin", "role_ids",
         ]
         read_only_fields = ["id"]
 
@@ -116,11 +118,20 @@ class UserCreateSerializer(serializers.ModelSerializer):
         if self.instance is not None and self.instance.source == "ldap":
             attrs.pop("password", None)
             attrs.pop("username", None)
+        # HTML 表单会为缺失的布尔字段补 False；未提交归档身份时保留原授权。
+        if "is_archive_admin" not in self.initial_data:
+            attrs.pop("is_archive_admin", None)
         # 非超管防提权处理
         request = self.context.get("request")
         if request and not request.user.is_superuser:
             # 非超管始终不能设置/修改 is_superuser
             attrs.pop("is_superuser", None)
+            if "is_archive_admin" in attrs:
+                raise serializers.ValidationError({"is_archive_admin": "仅超级管理员可授予或撤销归档管理员"})
+            if self.instance and self.instance.pk != request.user.pk and (
+                self.instance.is_superuser or self.instance.is_archive_admin
+            ) and attrs.get("password"):
+                raise serializers.ValidationError({"password": "仅超级管理员可重设此账号的密码"})
             if self.instance is not None:
                 # 更新时不允许非超管修改账号来源与用户名（登录标识）
                 attrs.pop("source", None)
@@ -134,6 +145,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
                         attrs.pop(field, None)
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data: dict) -> User:
         """
         创建用户并绑定角色
@@ -146,7 +158,10 @@ class UserCreateSerializer(serializers.ModelSerializer):
         """
         role_ids: list[str] = validated_data.pop("role_ids", [])
         password: str = validated_data.pop("password")
+        grant = validated_data.pop("is_archive_admin", False)
         user = User.objects.create(**validated_data)
+        if grant:
+            ArchiveAdminGrant.objects.create(user=user)
         user.set_password(password)
         user.save()
 
@@ -156,6 +171,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
             UserRole.objects.create(user=user, role_id=role_id)
         return user
 
+    @transaction.atomic
     def update(self, instance: User, validated_data: dict) -> User:
         """
         更新用户信息、密码与角色
@@ -172,7 +188,14 @@ class UserCreateSerializer(serializers.ModelSerializer):
         role_ids = validated_data.pop("role_ids", None)
         password = validated_data.pop("password", None)
 
+        grant = validated_data.pop("is_archive_admin", None)
         instance = super().update(instance, validated_data)
+        if grant is True:
+            ArchiveAdminGrant.objects.get_or_create(user=instance)
+        elif grant is False:
+            ArchiveAdminGrant.objects.filter(user=instance).delete()
+        if grant is not None:
+            instance.refresh_from_db()
         if password:
             instance.set_password(password)
             instance.save()
@@ -313,7 +336,7 @@ class UserInfoSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "username", "nickname", "email", "department", "source", "roles", "permissions", "is_superuser"]
+        fields = ["id", "username", "nickname", "email", "department", "source", "roles", "permissions", "is_superuser", "is_archive_admin"]
 
     def get_roles(self, obj: User) -> list[str]:
         """

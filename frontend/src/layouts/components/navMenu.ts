@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import {
+  Archive,
   Bell,
   BookOpen,
   Box,
@@ -73,6 +74,7 @@ const pathIconMap: Record<string, LucideIcon> = {
   '/dashboard': LayoutDashboard,
   '/releases': Rocket,
   '/workflows': GitPullRequestArrow,
+  '/oa-archives': Archive,
   '/notifications': Bell,
   '/guide': BookOpen,
   '/feedback': MessageSquareText,
@@ -95,7 +97,7 @@ const pathIconMap: Record<string, LucideIcon> = {
 const groupRules = [
   { title: '概览', paths: ['/dashboard', '/notifications'] },
   { title: '资源', paths: ['/projects', '/repositories', '/commits', '/credentials'] },
-  { title: '发布', paths: ['/releases/create', '/releases', '/workflows', '/packages'] },
+  { title: '发布', paths: ['/releases/create', '/releases', '/workflows', '/oa-archives', '/packages'] },
   {
     title: '系统',
     paths: [

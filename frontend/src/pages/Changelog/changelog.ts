@@ -27,6 +27,14 @@ export interface ChangelogEntry {
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    version: '2026.12.01', date: '2026-12-01',
+    items: [
+      { category: 'fix', text: '修改昵称等用户资料会保留当前归档授权。重设其他本地超管或归档管理员的密码、删除归档管理员账号，均须由超级管理员办理。' },
+      { category: 'feature', text: '超级管理员可在审批中心查看所有项目的发布流程和审批历史。' },
+      { category: 'feature', text: '超级管理员可在用户管理中授予归档管理员身份。归档管理员可在「OA 归档」跨项目查看已成功建单的正式发布，并在允许的下载网段取得发布提交的主仓库源码 ZIP。' },
+    ],
+  },
+  {
     version: '2026.11.30',
     date: '2026-11-30',
     items: [

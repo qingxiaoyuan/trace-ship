@@ -264,7 +264,7 @@ def test_slow_review_response_closes_and_reports_unknown_manifest(provider, monk
     response = FakeResponse([b"{}"])
     times = iter([0, 1, 61])
     monkeypatch.setattr(gitlab.time, "monotonic", lambda: next(times))
-    monkeypatch.setattr(gitlab._ReviewSession, "get", lambda *args, **kwargs: response)
+    monkeypatch.setattr(gitlab._NoRedirectSession, "get", lambda *args, **kwargs: response)
     result = provider.review_diff("group/project", "a" * 40, "b" * 40)
     assert result["manifest_complete"] is False and response.closed
 
@@ -283,7 +283,7 @@ def test_interrupted_review_body_preserves_unknown_scope(provider, monkeypatch, 
     error = ReadTimeoutError(None, "/compare", marker) if failure == "timeout" else ProtocolError(marker)
     raw = SimpleNamespace(**{reader: Mock(side_effect=[b"{", error])})
     response = SimpleNamespace(status_code=200, headers={}, raw=raw, close=Mock())
-    monkeypatch.setattr(gitlab._ReviewSession, "get", lambda *args, **kwargs: response)
+    monkeypatch.setattr(gitlab._NoRedirectSession, "get", lambda *args, **kwargs: response)
     result = provider.review_diff("group/project", "a" * 40, "b" * 40)
     assert result["diffs"] == [] and result["complete"] is False and result["manifest_complete"] is False
     assert "读取中断" in result["warnings"][0] and marker not in str(result)

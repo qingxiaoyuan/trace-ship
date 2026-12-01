@@ -122,7 +122,7 @@ def test_interrupted_diff_body_is_saved_for_manual_recovery(
     monkeypatch.setattr(patched_provider, "review_diff", real_provider.review_diff, raising=False)
     error = ReadTimeoutError(None, "/compare", "私有响应") if failure == "timeout" else ProtocolError("私有响应")
     remote = SimpleNamespace(status_code=200, headers={}, raw=SimpleNamespace(read1=Mock(side_effect=error)), close=Mock())
-    monkeypatch.setattr("utils.provider.gitlab._ReviewSession.get", lambda *args, **kwargs: remote)
+    monkeypatch.setattr("utils.provider.gitlab._NoRedirectSession.get", lambda *args, **kwargs: remote)
     _definition(project, repository, user)
     release = _draft(project, repository, user)
     with django_capture_on_commit_callbacks(execute=True):

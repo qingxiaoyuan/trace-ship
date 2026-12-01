@@ -29,13 +29,14 @@ export const instanceStatusMap: Record<
 };
 
 /** 审批中心 Tab 标识 */
-export type TabKey = 'todo' | 'initiated' | 'done';
+export type TabKey = 'todo' | 'initiated' | 'done' | 'all';
 
 /** 审批中心 Tab 配置 */
 export const tabItems: { key: TabKey; label: string }[] = [
   { key: 'todo', label: '待我审批' },
   { key: 'initiated', label: '我发起的' },
   { key: 'done', label: '我的已办' },
+  { key: 'all', label: '全部流程' },
 ];
 
 /** 发布类型文案 */

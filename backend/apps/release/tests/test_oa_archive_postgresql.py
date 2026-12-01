@@ -252,3 +252,41 @@ def test_失败核对与删除或重复核对竞争原子且保留首次依据(a
     assert client.get(f"/api/releases/{release.id}/oa-archive/records/").data["data"] == [saved]
     assert saved["no_order_confirmation"]["evidence"] == body["evidence"]
     assert len(oa_http.requests) == 1
+
+
+@pytest.mark.parametrize("action", ["改密", "删除"])
+def test_账号管理等候授予归档身份提交后重新核验(action):
+    from apps.account.models import ArchiveAdminGrant, Permission, Role, User, UserRole
+
+    admin = User.objects.create_superuser(username="archive-super")
+    manager = User.objects.create_user(username="account-manager")
+    target = User.objects.create_user(username="archive-reader", password="original-password")
+    role = Role.objects.create(name="人员管理", code="account-manager")
+    role.permissions.add(Permission.objects.get_or_create(code="system.user", defaults={"name": "用户管理"})[0])
+    UserRole.objects.create(user=manager, role=role)
+    path = f"/api/account/users/{target.pk}/"
+    waiting = Event()
+
+    def observe_lock(execute, sql, params, many, context):
+        if "FOR UPDATE" in sql.upper():
+            waiting.set()
+        return execute(sql, params, many, context)
+
+    def edit(api):
+        with connection.execute_wrapper(observe_lock):
+            if action == "删除":
+                return api.delete(path)
+            return api.patch(path, {"password": "updated-password"}, format="json")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            api = APIClient()
+            api.force_authenticate(admin)
+            assert api.patch(path, {"is_archive_admin": True}, format="json").status_code == 200
+            future = pool.submit(request_as, manager, edit)
+            assert waiting.wait(5)
+            assert not future.done()
+        assert future.result(timeout=10).status_code == (403 if action == "删除" else 400)
+    target.refresh_from_db()
+    assert target.check_password("original-password")
+    assert ArchiveAdminGrant.objects.filter(user=target).exists()

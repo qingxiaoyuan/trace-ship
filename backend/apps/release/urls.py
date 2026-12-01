@@ -6,9 +6,11 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from apps.release.archive_catalog import ArchiveCatalogViewSet
 from apps.release.views import ReleaseViewSet
 
 router = DefaultRouter()
+router.register(r"oa-archives", ArchiveCatalogViewSet, basename="oa-archive-catalog")
 router.register(r"", ReleaseViewSet, basename="release")
 
 urlpatterns = [

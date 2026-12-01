@@ -39,6 +39,8 @@ interface FormState {
   source: 'local' | 'ldap';
   is_active: boolean;
   is_superuser: boolean;
+  is_archive_admin: boolean;
+  originalArchiveAdmin: boolean;
   role_ids: string[];
 }
 
@@ -52,6 +54,8 @@ const emptyForm: FormState = {
   source: 'local',
   is_active: true,
   is_superuser: false,
+  is_archive_admin: false,
+  originalArchiveAdmin: false,
   role_ids: [],
 };
 
@@ -120,6 +124,8 @@ export default function SystemUserList() {
         source: payload.source,
         is_active: payload.is_active,
         is_superuser: payload.is_superuser,
+        ...(isSuperuser && payload.is_archive_admin !== payload.originalArchiveAdmin
+          ? { is_archive_admin: payload.is_archive_admin } : {}),
         role_ids: payload.role_ids,
       };
       if (payload.password) {
@@ -159,6 +165,8 @@ export default function SystemUserList() {
       source: (u.source as 'local' | 'ldap') || 'local',
       is_active: u.is_active,
       is_superuser: u.is_superuser,
+      is_archive_admin: !!u.is_archive_admin,
+      originalArchiveAdmin: !!u.is_archive_admin,
       role_ids: (u.roles || []).map((r) => r.id),
     });
     setShowPassword(false);
@@ -380,6 +388,11 @@ export default function SystemUserList() {
                 <h3 className="text-[14px] font-semibold text-slate-900">角色分配</h3>
               </div>
               <div className="space-y-2">
+                {(isSuperuser || form.is_archive_admin) && <label className="flex min-h-10 items-center gap-2 rounded-lg border border-indigo-100 px-3 py-2 text-sm">
+                  <input type="checkbox" checked={form.is_archive_admin} disabled={!isSuperuser}
+                    onChange={(event) => setForm({ ...form, is_archive_admin: event.target.checked })} />
+                  归档管理员（全局）
+                </label>}
                 {roles.length === 0 ? (
                   <div className="py-4 text-center text-[12px] text-slate-400">暂无角色</div>
                 ) : (
@@ -516,6 +529,9 @@ export default function SystemUserList() {
             <div className="px-5 py-12 text-center text-[13px] text-slate-400">暂无用户数据</div>
           ) : (
             users.map((u) => {
+              const displayRoles = u.is_archive_admin
+                ? [...(u.roles || []), { id: 'oa-archive-grant', name: '归档管理员', code: 'archive' }]
+                : (u.roles || []);
               const initial = (u.nickname || u.username).charAt(0);
               return (
                 <div
@@ -544,10 +560,10 @@ export default function SystemUserList() {
                       )}
                     </div>
                     <div className="col-span-6 flex flex-wrap items-center gap-1 md:col-span-2">
-                      {(u.roles || []).length === 0 ? (
+                      {displayRoles.length === 0 ? (
                         <span className="text-[11px] text-slate-400">-</span>
                       ) : (
-                        (u.roles || []).map((r) => (
+                        displayRoles.map((r) => (
                           <span
                             key={r.id}
                             className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${getRoleBadgeClass(r.code)}`}
@@ -613,10 +629,10 @@ export default function SystemUserList() {
                     </div>
                     <div className="mt-3 flex items-center justify-between gap-2 border-t border-indigo-50 pt-3">
                       <div className="flex min-w-0 flex-wrap items-center gap-1">
-                        {(u.roles || []).length === 0 ? (
+                        {displayRoles.length === 0 ? (
                           <span className="text-[11px] text-slate-400">-</span>
                         ) : (
-                          (u.roles || []).map((r) => (
+                          displayRoles.map((r) => (
                             <span
                               key={r.id}
                               className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${getRoleBadgeClass(r.code)}`}

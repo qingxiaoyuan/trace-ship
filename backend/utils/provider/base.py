@@ -120,6 +120,12 @@ class GitProvider(ABC):
         self.server_url = server_url.rstrip("/")
         self.credential_data = credential_data
 
+    def write_source_zip(self, repo_identity: str, commit: str, destination) -> None:
+        """将固定提交的主仓库源码 ZIP 写入可定位的文件。"""
+        from .exceptions import NotSupportedError
+
+        raise NotSupportedError("当前代码平台不支持源码 ZIP 下载")
+
     @abstractmethod
     def test_connection(self) -> bool:
         """测试连通性，成功返回 True，失败抛出异常"""
