@@ -225,6 +225,10 @@ CELERY_ENABLE_UTC = True
 # - 每天 0:00 清理远程打包节点残留的任务目录（跳过运行中任务）
 # - 每天 8:00 删除超过保留天数的打包产物（仅 artifacts，日志保留）
 CELERY_BEAT_SCHEDULE = {
+    "cleanup-oa-archive-downloads": {
+        "task": "apps.release.tasks.cleanup_archive_sources",
+        "schedule": crontab(minute="*/5"),
+    },
     "cleanup-draft-releases-hourly": {
         "task": "apps.release.tasks.cleanup_draft_releases",
         "schedule": crontab(minute=0),

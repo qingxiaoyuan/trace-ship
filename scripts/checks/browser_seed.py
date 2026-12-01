@@ -239,7 +239,14 @@ def main() -> None:
             # 5.2.39 属于另一条分支；5.2.38 可作为本次说明的固定基线。
             return "3" * 40 if refs[0] == "2" * 40 else refs[0]
 
-    ReleaseService._get_provider = staticmethod(lambda *_args, **_kwargs: SampleRepository())
+    production_provider = ReleaseService._get_provider
+
+    def smoke_provider(repo, *provider_args, **kwargs):
+        if repo.url == f"http://127.0.0.1:{args.port}/smoke/catalog.git" and repo.external_identity == "smoke/catalog":
+            return production_provider(repo, *provider_args, **kwargs)
+        return SampleRepository()
+
+    ReleaseService._get_provider = staticmethod(smoke_provider)
     svn_credential = Credential.objects.create(
         name="冒烟虚构 SVN 凭证", owner=owner, cred_type="svn_password", auth_mode="password",
     )
@@ -408,6 +415,10 @@ def main() -> None:
     from browser_oa_sample import create_oa_sample
 
     manifest["oa_archive"] = create_oa_sample(runtime, password)
+    from browser_archive_catalog import create_catalog_sample
+    catalog, archive_route = create_catalog_sample(runtime, password, args.port)
+    urlpatterns.insert(0, archive_route)
+    manifest["archive_catalog"] = catalog
     manifest_path = runtime / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     if os.name != "nt":

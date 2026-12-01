@@ -6,6 +6,7 @@
 """
 
 from django.contrib.auth import authenticate
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -467,6 +468,9 @@ class AuthViewSet(viewsets.GenericViewSet):
 
         user = request.user
 
+        if user.is_superuser or user.is_archive_admin:
+            all_menus.append({"id": "oa_archives", "name": "归档管理员看板", "path": "/oa-archives", "modules": []})
+
         # 超管返回全部菜单
         if user.is_superuser:
             return success_response(all_menus)
@@ -587,7 +591,18 @@ class UserViewSet(StandardModelViewSet):
             if source:
                 queryset = queryset.filter(source=source)
 
-        return queryset.prefetch_related("user_roles__role").distinct().order_by("username")
+        if self.action in {"update", "partial_update", "destroy"}:
+            # 授撤权、改密和删除共用目标账号行锁。获得锁之后再读取当前授权。
+            return queryset.select_for_update()
+        return queryset.select_related("archive_admin_grant").prefetch_related("user_roles__role").distinct().order_by("username")
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        return super().destroy(request, *args, **kwargs)
 
     def get_serializer_class(self):
         """
@@ -617,6 +632,12 @@ class UserViewSet(StandardModelViewSet):
         if self.action in ["create", "destroy"]:
             return [IsAuthenticated(), HasPermission("system.user")]
         return super().get_permissions()
+
+    def perform_destroy(self, instance):
+        if instance.is_archive_admin and not self.request.user.is_superuser:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("仅超级管理员可删除该账号")
+        super().perform_destroy(instance)
 
     def perform_create(self, serializer):
         """

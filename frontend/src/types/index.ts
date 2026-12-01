@@ -35,6 +35,7 @@ export interface UserInfo {
   roles: string[];
   permissions: string[];
   is_superuser: boolean;
+  is_archive_admin?: boolean;
   can_download_files?: boolean;
 }
 

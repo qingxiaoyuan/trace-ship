@@ -127,6 +127,7 @@ class OperationLogService:
             "push_tag": "推 tag",
             "retry_push_tag": "重试推 tag",
             "delete_released": "删除已发布版本",
+            "archive_source": "下载归档版本源码",
         }
         return OperationLogService.log(
             user=user,

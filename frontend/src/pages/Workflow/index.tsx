@@ -94,11 +94,11 @@ export default function Workflow() {
   }, [id]);
 
   const openDetail = (src: DetailSource) => {
-    navigate(`/workflows/${src.instanceId}`, { state: { detail: src } });
+    navigate(`/workflows/${src.instanceId}${location.search}`, { state: { detail: src } });
   };
 
   const backToList = () => {
-    navigate('/workflows');
+    navigate(`/workflows${location.search}`);
   };
 
   if (!id) {

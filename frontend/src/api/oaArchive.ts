@@ -1,4 +1,5 @@
-import { get, post } from './request';
+import request, { get, post } from './request';
+import type { PaginatedData } from '@/types';
 import type { TaskSvnArtifact } from './package';
 
 export interface ArchiveForm {
@@ -66,7 +67,58 @@ export function createArchiveSubmissionId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+type ArchiveRelease = {
+  id: string;
+  project_name: string;
+  repository_name: string;
+  software_name: string | null;
+  version: string;
+  tag_name: string;
+  git_hash: string;
+  archived_at: string;
+  released_at: string | null;
+};
+
+type CatalogApplication = Pick<ArchiveApplication, 'id' | 'status' | 'created_at' | 'soft_number' | 'message'> & {
+  operator: string;
+  software_name: string;
+};
+
+type ArchiveDetail = ArchiveRelease & {
+  release_doc: string;
+  applications: CatalogApplication[];
+};
+
+async function downloadSource(id: string, signal: AbortSignal): Promise<Blob> {
+  let ticket: string | undefined;
+  for (;;) {
+    const response = await request.get<Blob>(`/releases/oa-archives/${id}/source/`, {
+      params: ticket ? { ticket } : undefined, headers: { Prefer: 'respond-async' },
+      responseType: 'blob', timeout: 0, silent: true, signal,
+    });
+    if (response.status === 200 && response.data.type === 'application/zip' && response.data.size > 0) return response.data;
+    if (response.status !== 202) throw new Error('服务器未返回有效的源码 ZIP');
+    const pending = JSON.parse(await response.data.text());
+    if (typeof pending.data?.ticket !== 'string' || !pending.data.ticket || (ticket && pending.data.ticket !== ticket)) {
+      throw new Error('服务器未返回有效的源码下载凭据');
+    }
+    ticket = pending.data.ticket;
+    await new Promise<void>((resolve, reject) => {
+      signal.throwIfAborted();
+      const timer = window.setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, 2000);
+      function cancel() {
+        window.clearTimeout(timer);
+        reject(signal.reason);
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+  }
+}
+
 export const oaArchiveApi = {
+  catalog: (page: number, signal?: AbortSignal) => get<PaginatedData<ArchiveRelease>>('/releases/oa-archives/', { params: { page }, signal, silent: true }),
+  catalogDetail: (id: string, signal?: AbortSignal) => get<ArchiveDetail>(`/releases/oa-archives/${id}/`, { signal, silent: true }),
+  downloadSource,
   options: (releaseId: string) => get<{ directories: ArchiveDirectory[]; artifacts: ArchiveArtifact[]; svn_tasks?: { task_id: string; task_name: string }[] }>(`/releases/${releaseId}/oa-archive/options/`),
   softwareNames: (releaseId: string, signal?: AbortSignal) =>
     get<string[]>(`/releases/${releaseId}/oa-archive/software-names/`, { silent: true, signal }),

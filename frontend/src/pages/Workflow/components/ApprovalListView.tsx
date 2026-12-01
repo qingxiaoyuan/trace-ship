@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, ChevronRight, GitBranch, Rocket } from 'lucide-react';
+import { useAuthStore } from '@/stores/authStore';
 import dayjs from 'dayjs';
 import { workflowApi } from '@/api/workflow';
 import { getAvatarColor } from '@/utils/avatar';
@@ -20,7 +21,7 @@ function toDetail(
   tab: TabKey,
 ): DetailSource {
   // instance 列表项的 id 即实例 ID；task 的 instance 字段为实例 ID
-  const isInstance = tab === 'initiated';
+  const isInstance = tab === 'initiated' || tab === 'all';
   const instanceId = isInstance
     ? (row as WorkflowInstanceListItem).id
     : (row as WorkflowTask).instance || '';
@@ -51,7 +52,7 @@ const taskBadgeTone = {
 
 /** 流程状态与个人处理结果分开解释，结束流程没有当前节点。 */
 function rowProgress(row: WorkflowTask | WorkflowInstanceListItem, tab: TabKey) {
-  const isInstance = tab === 'initiated';
+  const isInstance = tab === 'initiated' || tab === 'all';
   const instanceState = isInstance ? instanceStatusMap[row.status] : undefined;
   const taskState = !isInstance ? workflowStatusMap[row.status] : undefined;
   const running = isInstance ? row.status === 'running' : row.status === 'pending';
@@ -74,8 +75,14 @@ function RowProgress({ value }: { value: ReturnType<typeof rowProgress> }) {
 
 /** 审批中心列表视图：标题区 + Tab + 列表 */
 export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
-  const [activeTab, setActiveTab] = useState<TabKey>('todo');
-  const [page, setPage] = useState(1);
+  const user = useAuthStore((state) => state.user);
+  const [params, setParams] = useSearchParams();
+  const tab = tabItems.find(item => item.key === params.get('tab'))?.key || 'todo';
+  const activeTab = tab === 'all' && !user?.is_superuser ? 'todo' : tab;
+  const statusParam = params.get('status') || '';
+  const status = activeTab === 'all' && Object.hasOwn(instanceStatusMap, statusParam) ? statusParam : '';
+  const pageParam = Number(params.get('page'));
+  const page = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1;
   const pageSize = 10;
 
   const enabled = { todo: activeTab === 'todo', initiated: activeTab === 'initiated', done: activeTab === 'done' };
@@ -96,14 +103,22 @@ export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
     enabled: enabled.done,
   });
 
-  const activeQuery = activeTab === 'todo' ? todoQuery : activeTab === 'initiated' ? initiatedQuery : doneQuery;
+  const allQuery = useQuery({
+    queryKey: ['workflow-all', user?.id, status, page],
+    queryFn: () => workflowApi.getInstances({ biz_type: 'release', status: status || undefined, page, page_size: pageSize }),
+    enabled: activeTab === 'all',
+  });
+  const activeQuery = { todo: todoQuery, initiated: initiatedQuery, done: doneQuery, all: allQuery }[activeTab];
   const results = (activeQuery.data?.results || []) as Array<WorkflowTask | WorkflowInstanceListItem>;
   const total = activeQuery.data?.total || 0;
   const loading = activeQuery.isLoading;
 
-  const switchTab = (key: TabKey) => {
-    setActiveTab(key);
-    setPage(1);
+  const updateList = (key: TabKey, state = '', nextPage = 1) => {
+    const next = new URLSearchParams();
+    if (key !== 'todo') next.set('tab', key);
+    if (key === 'all' && state) next.set('status', state);
+    if (nextPage > 1) next.set('page', String(nextPage));
+    setParams(next, { replace: true });
   };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -118,11 +133,11 @@ export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
 
       {/* Tab 切换 */}
       <div className="flex w-fit items-center gap-1 rounded-lg border border-indigo-100 bg-indigo-50/40 p-0.5">
-        {tabItems.map((tab) => (
+        {tabItems.filter((item) => item.key !== 'all' || user?.is_superuser).map((tab) => (
           <button
             key={tab.key}
             type="button"
-            onClick={() => switchTab(tab.key)}
+            onClick={() => updateList(tab.key)}
             className={
               activeTab === tab.key
                 ? 'rounded-md bg-white px-3 py-1.5 text-[12px] font-medium text-indigo-600 shadow-sm'
@@ -134,6 +149,12 @@ export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
         ))}
       </div>
 
+      {activeTab === 'all' && <select className="min-h-9 rounded border border-slate-200 px-2 text-sm" aria-label="流程状态" value={status}
+        onChange={(event) => updateList(activeTab, event.target.value)}>
+        <option value="">全部状态</option>
+        {Object.entries(instanceStatusMap).map(([key, value]) => <option key={key} value={key}>{value.text}</option>)}
+      </select>}
+
       <PermissionAlert error={activeQuery.error} className="rounded-xl" />
 
       {/* 列表卡片 */}
@@ -144,7 +165,7 @@ export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
           <div className="col-span-2">项目</div>
           <div className="col-span-2">软件</div>
           <div className="col-span-1">申请人</div>
-          <div className="col-span-2">{activeTab === 'initiated' ? '流程状态 / 当前节点' : activeTab === 'todo' ? '任务状态 / 审批节点' : '处理结果 / 审批节点'}</div>
+          <div className="col-span-2">{activeTab === 'initiated' || activeTab === 'all' ? '流程状态 / 当前节点' : activeTab === 'todo' ? '任务状态 / 审批节点' : '处理结果 / 审批节点'}</div>
           <div className="col-span-1">提交时间</div>
           <div className="col-span-1 text-right">操作</div>
         </div>
@@ -258,7 +279,7 @@ export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
               <button
                 type="button"
                 disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => updateList(activeTab, status, page - 1)}
                 className="rounded-md border border-slate-200 px-2 py-1 text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 max-md:px-3 max-md:py-2"
               >
                 上一页
@@ -269,7 +290,7 @@ export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
               <button
                 type="button"
                 disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
+                onClick={() => updateList(activeTab, status, page + 1)}
                 className="rounded-md border border-slate-200 px-2 py-1 text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 max-md:px-3 max-md:py-2"
               >
                 下一页

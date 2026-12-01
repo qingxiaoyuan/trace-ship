@@ -11,6 +11,31 @@
       "description": "准备不会发送；提交接口会向配置的 OA 发起一次实际申请。submission_id 为本次操作固定 UUID，重放必须沿用相同资料及确认。再次办理须新 UUID，并提交最新 previous_id 和 confirmation：success=reapply、failure=retry、unknown=checked_no_order（仅用户核对 OA 未建单后）。sending 不能再次发送。",
       "item": [
         {
+          "name": "归档管理员查看版本目录",
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{access_token}}"}],
+            "url": "{{base_url}}/api/releases/oa-archives/"
+          }
+        },
+        {
+          "name": "查看归档版本说明及申请历史",
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{access_token}}"}],
+            "url": "{{base_url}}/api/releases/oa-archives/{{release_id}}/"
+          }
+        },
+        {
+          "name": "下载归档版本主仓库源码 ZIP",
+          "request": {
+            "method": "GET",
+            "description": "收到 202 时，按 Retry-After 等待，将响应的 data.ticket 作为 ticket 查询参数发往同一路径，直至返回 ZIP。领取须使用同一账号并处于允许的下载网段。",
+            "header": [{"key": "Authorization", "value": "Bearer {{access_token}}"}],
+            "url": "{{base_url}}/api/releases/oa-archives/{{release_id}}/source/"
+          }
+        },
+        {
           "name": "确认失败申请未建单",
           "request": {
             "method": "POST",

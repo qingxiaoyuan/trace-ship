@@ -8,6 +8,8 @@ import logging
 import re
 import threading
 import time
+import zipfile
+import zlib
 from datetime import datetime
 from urllib.parse import quote
 
@@ -15,7 +17,7 @@ import requests
 from django.utils.dateparse import parse_datetime
 from urllib3.exceptions import HTTPError as RawHTTPError
 
-from .base import BranchInfo, CommitInfo, GitProvider, MergeRequestInfo, TagInfo
+from .base import BranchInfo, CommitInfo, GitProvider, MergeRequestInfo, TagInfo, is_full_commit_hash
 from .exceptions import AuthenticationError, ConnectionError, NotFoundError, ProviderError
 
 logger = logging.getLogger(__name__)
@@ -27,8 +29,8 @@ class _ReviewResponseIncomplete(ProviderError):
     """审查正文超限或读取中断，范围保持未知；只携带固定脱敏提示。"""
 
 
-class _ReviewSession(requests.Session):
-    """审查请求不跟随跳转，也不为准备跳转而无界预读正文。"""
+class _NoRedirectSession(requests.Session):
+    """携带凭证的流式请求不跟随跳转，也不预读跳转响应。"""
 
     def resolve_redirects(self, resp, req, **kwargs):
         return iter(())
@@ -148,6 +150,36 @@ class GitLabProvider(GitProvider):
     def _encode_identity(self, repo_identity: str) -> str:
         """将 owner/repo 编码为 URL 安全格式"""
         return quote(repo_identity, safe="")
+
+    def write_source_zip(self, repo_identity: str, commit: str, destination) -> None:
+        """按固定提交下载主仓库 ZIP；凭证仅发送至绑定的 GitLab。"""
+        if not is_full_commit_hash(commit):
+            raise ProviderError("缺少完整的发布提交号")
+        if not isinstance(self.token, str) or not self.token.strip():
+            raise AuthenticationError("仓库凭证缺少可用的 GitLab Token")
+        path = f"/projects/{self._encode_identity(repo_identity)}/repository/archive.zip"
+        try:
+            with _NoRedirectSession() as session, session.get(
+                self.base_api + path, params={"sha": commit}, headers={"PRIVATE-TOKEN": self.token},
+                stream=True, allow_redirects=False, timeout=(5, 30),
+            ) as response:
+                if response.status_code in (401, 403):
+                    raise AuthenticationError("仓库凭证无效或无权读取源码")
+                if response.status_code == 404:
+                    raise NotFoundError("仓库或固定发布提交不可用")
+                if response.status_code != 200:
+                    raise ProviderError(f"GitLab 无法提供源码 ZIP（HTTP {response.status_code}）")
+                for chunk in response.iter_content(256 * 1024):
+                    destination.write(chunk)
+        except requests.RequestException:
+            raise ConnectionError("GitLab 源码传输中断或超时，请重试") from None
+        try:
+            with zipfile.ZipFile(destination) as archive:
+                if archive.testzip() is not None:
+                    raise ProviderError("GitLab 返回的源码 ZIP 校验失败")
+        except (zipfile.BadZipFile, zlib.error, EOFError):
+            raise ProviderError("GitLab 返回的源码 ZIP 不完整") from None
+        destination.seek(0)
 
     def test_connection(self) -> bool:
         """测试 GitLab 连通性"""
@@ -543,7 +575,7 @@ class GitLabProvider(GitProvider):
     def _review_comparison(self, encoded: str, base: str, head: str) -> dict:
         """只对审查比较限制下载和解码规模，避免巨大响应先撑满提审进程。"""
         deadline = time.monotonic() + REVIEW_RESPONSE_SECONDS
-        with _ReviewSession() as session:
+        with _NoRedirectSession() as session:
             try:
                 response = session.get(
                     f"{self.base_api}/projects/{encoded}/repository/compare",

@@ -43,3 +43,17 @@ def cleanup_draft_releases() -> dict:
                 count, _ = draft.delete()
                 deleted += count
     return {"deleted": deleted}
+
+
+@shared_task
+def prepare_archive_source(ticket):
+    """下载 GitLab 固定提交并校验完整 ZIP。"""
+    from apps.release.archive_source import prepare_download
+    prepare_download(ticket)
+
+
+@shared_task
+def cleanup_archive_sources():
+    """回收已过领取期的 ZIP 及中断的准备任务。"""
+    from apps.release.archive_source import cleanup_downloads
+    cleanup_downloads()

@@ -48,7 +48,7 @@ TEST_NODES = (
     "apps/repository/tests/test_views.py::test_postgresql_delete_waits_for_new_dependency",
     "apps/repository/tests/test_views.py::test_postgresql_delete_rechecks_visibility",
 )
-EXPECTED_TESTS = 41
+EXPECTED_TESTS = 43
 
 
 def validate_junit(path: Path) -> dict[str, int]:

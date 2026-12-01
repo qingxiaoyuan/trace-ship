@@ -1,13 +1,15 @@
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import request from '@/api/request';
+import { useAuthStore } from '@/stores/authStore';
 import { ApprovalListView } from './ApprovalListView';
 
 const adapter = request.defaults.adapter;
 afterEach(() => { cleanup(); request.defaults.adapter = adapter; });
 
-function show() {
+function show(url = '/workflows') {
   request.defaults.adapter = async config => {
     const common = { project_name: '项目', repository_name: '软件', applicant: '发起人', submit_time: '2026-10-29T10:00:00Z' };
     const rows = config.url?.includes('/initiated/') ? [
@@ -21,7 +23,7 @@ function show() {
     ] : [{ ...common, id: 'pending', instance: 'active', title: '等待处理的任务', status: 'pending', current_node: '待办审批节点' }];
     return { config, status: 200, statusText: 'OK', headers: {}, data: { code: 0, data: { results: rows, total: rows.length } } };
   };
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ApprovalListView onOpenDetail={vi.fn()} /></QueryClientProvider>);
+  return render(<MemoryRouter initialEntries={[url]}><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ApprovalListView onOpenDetail={vi.fn()} /></QueryClientProvider></MemoryRouter>);
 }
 
 it('我发起的按实际流程状态显示，终态不继续显示旧节点', async () => {
@@ -52,4 +54,25 @@ it('待我审批明确显示待审批任务状态', async () => {
   await screen.findAllByText('等待处理的任务');
   expect(screen.getAllByText('待审批')).toHaveLength(2);
   expect(screen.getAllByText('待办审批节点')).toHaveLength(2);
+});
+
+
+it('重新打开全部流程时按链接中的状态和页码查询', async () => {
+  const previous = useAuthStore.getState().user;
+  useAuthStore.setState({ user: {
+    id: 'super', username: 'super', nickname: '', email: '', department: '', source: 'local',
+    is_superuser: true, roles: [], permissions: [],
+  } });
+  const calls = vi.spyOn(request, 'get');
+  try {
+    show('/workflows?tab=all&status=rejected&page=2');
+    await screen.findAllByText('等待处理的任务');
+    expect(calls).toHaveBeenCalledWith('/workflow/instances/', {
+      params: { biz_type: 'release', status: 'rejected', page: 2, page_size: 10 },
+    });
+    expect(screen.getByDisplayValue('已驳回')).toBe(screen.getByRole('combobox', { name: '流程状态' }));
+  } finally {
+    calls.mockRestore();
+    useAuthStore.setState({ user: previous });
+  }
 });

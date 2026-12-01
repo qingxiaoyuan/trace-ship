@@ -6,6 +6,7 @@ import Login from '@/pages/Login';
 import { AuthGuard, PageLoader, RedirectRepositoryDefaultTab, SystemGuard, RequirePermission } from './components';
 import Forbidden from '@/pages/Error/Forbidden';
 import {
+  ArchiveCatalog,
   BrowserUpgrade,
   CommitDetail,
   CommitList,
@@ -101,6 +102,7 @@ const routes: AppRouteObject[] = [
           { path: 'tags', element: <Navigate to="/releases/create" replace /> },
           { path: 'packages', element: <PageLoader><PackageTask /></PageLoader>, handle: { title: '打包看板' } },
           { path: 'packages/:id', element: <PageLoader><PackageTask /></PageLoader>, handle: { title: '打包看板' } },
+          { path: 'oa-archives/:id?', element: <PageLoader><ArchiveCatalog /></PageLoader>, handle: { title: '归档管理员看板' } },
           { path: 'workflows', element: <PageLoader><Workflow /></PageLoader>, handle: { title: '审批中心' } },
           // 审批单详情深链（通知直达），:id 为流程实例 ID（兼容任务 ID 解析）
           { path: 'workflows/:id', element: <PageLoader><Workflow /></PageLoader>, handle: { title: '审批中心' } },
