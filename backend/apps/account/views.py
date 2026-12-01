@@ -469,7 +469,7 @@ class AuthViewSet(viewsets.GenericViewSet):
         user = request.user
 
         if user.is_superuser or user.is_archive_admin:
-            all_menus.append({"id": "oa_archives", "name": "OA 归档", "path": "/oa-archives", "modules": []})
+            all_menus.append({"id": "oa_archives", "name": "归档管理员看板", "path": "/oa-archives", "modules": []})
 
         # 超管返回全部菜单
         if user.is_superuser:

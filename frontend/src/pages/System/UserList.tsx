@@ -387,11 +387,16 @@ export default function SystemUserList() {
                 </div>
                 <h3 className="text-[14px] font-semibold text-slate-900">角色分配</h3>
               </div>
-              <div className="space-y-2">
-                {(isSuperuser || form.is_archive_admin) && <label className="flex min-h-10 items-center gap-2 rounded-lg border border-indigo-100 px-3 py-2 text-sm">
-                  <input type="checkbox" checked={form.is_archive_admin} disabled={!isSuperuser}
-                    onChange={(event) => setForm({ ...form, is_archive_admin: event.target.checked })} />
-                  归档管理员（全局）
+              <div className="grid auto-rows-fr gap-2">
+                {(isSuperuser || form.is_archive_admin) && <label
+                  className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5 transition-colors has-[:checked]:border-indigo-200 has-[:checked]:bg-indigo-50/40 has-[:enabled]:cursor-pointer has-[:enabled]:hover:border-indigo-300">
+                  <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                    <input type="checkbox" checked={form.is_archive_admin} disabled={!isSuperuser}
+                      className="peer h-4 w-4 appearance-none rounded border-2 border-slate-300 checked:border-indigo-600 checked:bg-indigo-600"
+                      onChange={(event) => setForm({ ...form, is_archive_admin: event.target.checked })} />
+                    <Check aria-hidden="true" className="pointer-events-none absolute hidden h-2.5 w-2.5 text-white peer-checked:block" strokeWidth={3} />
+                  </span>
+                  <span className="text-[13px] font-medium text-slate-900">归档管理员（全局）</span>
                 </label>}
                 {roles.length === 0 ? (
                   <div className="py-4 text-center text-[12px] text-slate-400">暂无角色</div>

@@ -19,7 +19,7 @@ from utils.viewsets import StandardReadOnlyModelViewSet
 
 
 class IsArchiveAdmin(BasePermission):
-    message = "仅归档管理员和超级管理员可查看 OA 归档"
+    message = "仅归档管理员和超级管理员可查看此看板"
 
     def has_permission(self, request, view):
         return request.user.is_superuser or request.user.is_archive_admin
@@ -34,7 +34,7 @@ class ArchiveReleaseSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReleaseRecord
         fields = ["id", "project_name", "repository_name", "software_name", "version",
-                  "tag_name", "released_at", "archived_at"]
+                  "tag_name", "git_hash", "released_at", "archived_at"]
 
 
 class ArchiveApplicationSerializer(serializers.ModelSerializer):
@@ -53,7 +53,7 @@ class ArchiveDetailSerializer(ArchiveReleaseSerializer):
     applications = ArchiveApplicationSerializer(source="oa_applications", many=True, read_only=True)
 
     class Meta(ArchiveReleaseSerializer.Meta):
-        fields = [*ArchiveReleaseSerializer.Meta.fields, "release_doc", "git_hash", "applications"]
+        fields = [*ArchiveReleaseSerializer.Meta.fields, "release_doc", "applications"]
 
 
 @method_decorator(never_cache, name="dispatch")

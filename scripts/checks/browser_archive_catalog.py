@@ -7,7 +7,7 @@ import uuid
 from django.http import HttpResponse
 from django.urls import path
 
-from apps.account.models import ArchiveAdminGrant, User
+from apps.account.models import ArchiveAdminGrant, Role, User
 from apps.credential.models import Credential
 from apps.project.models import Project, ProjectComponent, ProjectMember
 from apps.release.models import OaArchiveApplication, ReleaseRecord
@@ -36,6 +36,7 @@ def create_catalog_sample(runtime, password, port):
     actor = User.objects.create_user(username="smoke_archive_admin", password=password)
     fellow = User.objects.create_superuser(username="catalog_fellow_super", password=password)
     ArchiveAdminGrant.objects.create(user=actor)
+    Role.objects.get_or_create(code="developer", defaults={"name": "开发人员"})
     project = Project.objects.create(code="CATALOG", name="归档目录样本项目")
     ProjectMember.objects.create(project=project, user=owner, role="manager")
     credential = Credential.objects.create(owner=owner, name="目录样本凭证", cred_type="gitlab_token")

@@ -53,7 +53,8 @@ def test_仅超管可管理归档身份_普通角色管理不授予归档访问(
     granted = super_client.patch(path, {"is_archive_admin": True}, format="json")
     assert granted.status_code == 200 and granted.data["data"]["is_archive_admin"] is True
     assert client_for(target).get("/api/auth/user-info/").data["data"]["is_archive_admin"] is True
-    assert any(row["path"] == "/oa-archives" for row in client_for(target).get("/api/auth/menus/").data["data"])
+    menus = client_for(target).get("/api/auth/menus/").data["data"]
+    assert [row["name"] for row in menus if row["path"] == "/oa-archives"] == ["归档管理员看板"]
     assert manager_client.patch(path, {"is_archive_admin": False}, format="json").status_code == 400
     assert manager_client.patch(path, {"nickname": "其他角色照常维护", "role_ids": []}, format="json").status_code == 200
     assert super_client.put(path, {"username": target.username, "nickname": "表单未填写归档身份"}).status_code == 200
@@ -79,6 +80,7 @@ def test_按发布聚合且必须至少成功建单一次(archive_case):
     application(release, "failure")
     page = client.get(CATALOG).data["data"]
     assert page["total"] == 1 and page["results"][0]["software_name"] == "归档软件"
+    assert page["results"][0]["git_hash"] == release.git_hash
     detail = client.get(item).data["data"]
     assert detail["applications"][0]["status"] == "failure"
     assert len(detail["applications"]) == 6 and detail["release_doc"] == release.release_doc

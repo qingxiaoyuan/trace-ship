@@ -74,6 +74,7 @@ type ArchiveRelease = {
   software_name: string | null;
   version: string;
   tag_name: string;
+  git_hash: string;
   archived_at: string;
   released_at: string | null;
 };
@@ -85,7 +86,6 @@ type CatalogApplication = Pick<ArchiveApplication, 'id' | 'status' | 'created_at
 
 type ArchiveDetail = ArchiveRelease & {
   release_doc: string;
-  git_hash: string;
   applications: CatalogApplication[];
 };
 
