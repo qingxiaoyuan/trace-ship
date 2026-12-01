@@ -64,6 +64,107 @@ def approve_next(flow):
     assert response.status_code == 200, response.data
 
 
+def approval_summary(flow):
+    response = flow.api.get(f"/api/releases/{flow.release.pk}/")
+    assert response.status_code == 200, response.data
+    return response.data["data"]["approval_summary"]
+
+
+def test_release_approval_summary_tracks_transfer_and_decision_actors(flow):
+    task = flow.instance.tasks.get(status="pending")
+    flow.api.force_authenticate(flow.reviewer)
+    assert approval_summary(flow)["pending"] == [flow.reviewer.username]
+    transferred = flow.api.post(f"/api/workflow/tasks/{task.pk}/transfer/", {"to_user_id": str(flow.user.pk)})
+    assert transferred.status_code == 200, transferred.data
+    flow.api.force_authenticate(flow.user)
+    assert approval_summary(flow)["pending"] == [flow.user.nickname]
+
+    active = flow.instance.tasks.get(status="pending")
+    WorkflowTask.objects.create(instance=flow.instance, node_id=active.node_id, node_name=active.node_name,
+                                approver=flow.reviewer, mode="any")
+    admin = User.objects.create_superuser(username="summary_admin", nickname="代办管理员", password="test")
+    flow.api.force_authenticate(admin)
+    assert flow.api.post(f"/api/workflow/tasks/{active.pk}/approve/").status_code == 200
+    summary = approval_summary(flow)
+    assert summary["approved"] == [admin.nickname]
+    assert summary["pending"] == [flow.reviewer.username]
+    assert summary["rejected"] == [] and summary["historical_approved"] == []
+
+    next_task = flow.instance.tasks.get(status="pending")
+    WorkflowTask.objects.create(instance=flow.instance, node_id=next_task.node_id, node_name=next_task.node_name,
+                                approver=flow.user, mode="any")
+    flow.api.force_authenticate(flow.reviewer)
+    assert flow.api.post(f"/api/workflow/tasks/{next_task.pk}/reject/", {"comment": "需修改"}).status_code == 200
+    summary = approval_summary(flow)
+    assert summary["status"] == "rejected"
+    assert summary["pending"] == [] and summary["rejected"] == [flow.reviewer.username]
+    assert summary["approved"] == [admin.nickname]
+
+
+def test_release_approval_summary_countersign_and_historical_evidence(flow):
+    task = flow.instance.tasks.get(status="pending")
+    task.mode = "all"
+    task.save(update_fields=["mode"])
+    other = WorkflowTask.objects.create(instance=flow.instance, node_id=task.node_id, node_name=task.node_name,
+                                        approver=flow.user, mode="all")
+    flow.api.force_authenticate(flow.reviewer)
+    assert flow.api.post(f"/api/workflow/tasks/{task.pk}/approve/").status_code == 200
+    summary = approval_summary(flow)
+    assert summary["approved"] == [flow.reviewer.username] and summary["pending"] == [flow.user.nickname]
+    flow.api.force_authenticate(flow.user)
+    assert flow.api.post(f"/api/workflow/tasks/{other.pk}/approve/").status_code == 200
+    approve_next(flow)
+    approve_next(flow)
+    summary = approval_summary(flow)
+    assert summary["status"] == "completed" and summary["pending"] == []
+    assert summary["approved"] == [flow.reviewer.username, flow.user.nickname]
+
+    # 旧通过日志记录的是任务审批人，即使节点已完成也不能推断谁代办。
+    OperationLog.objects.filter(action="approve", resource_id=str(other.pk)).update(detail={})
+    summary = approval_summary(flow)
+    assert summary["historical_approved"] == [flow.user.nickname] and summary["approved"] == [flow.reviewer.username]
+    WorkflowInstance.objects.filter(pk=flow.instance.pk).update(biz_id=str(flow.project.pk))
+    assert approval_summary(flow) is None
+
+
+@pytest.mark.parametrize("action,group", [("approve", "approved"), ("reject", "rejected")])
+def test_deleting_assignee_keeps_actual_decision_actor(flow, action, group):
+    task = flow.instance.tasks.get(status="pending")
+    admin = User.objects.create_superuser(username="decision_admin", nickname="代办管理员", password="test")
+    flow.api.force_authenticate(admin)
+    assert flow.api.post(f"/api/workflow/tasks/{task.pk}/{action}/", {"comment": "已核对"}).status_code == 200
+    assert flow.api.delete(f"/api/account/users/{flow.reviewer.pk}/").status_code == 200
+    assert not WorkflowTask.objects.filter(pk=task.pk).exists()
+    assert approval_summary(flow)[group] == [admin.nickname]
+
+
+@pytest.mark.parametrize("delegated", [True, False])
+def test_backfill_keeps_legacy_reject_evidence_after_task_deletion(flow, delegated):
+    from importlib import import_module
+
+    from django.apps import apps
+    from django.db import connection
+
+    task = flow.instance.tasks.get(status="pending")
+    admin = User.objects.create_superuser(username="legacy_admin", nickname="代办管理员", password="test")
+    flow.api.force_authenticate(admin)
+    assert flow.api.post(f"/api/workflow/tasks/{task.pk}/reject/", {"comment": "需修改"}).status_code == 200
+    log = OperationLog.objects.get(action="reject", resource_id=str(task.pk))
+    # 两代旧日志的结构相同，较早的只记任务指派人，后来的可能记录了代办人。
+    log.user = admin if delegated else flow.reviewer
+    log.detail = {"comment": "需修改"}
+    log.workflow_instance_id = None
+    log.save()
+    migration = import_module("apps.system.migrations.0006_operationlog_workflow_instance_id")
+    migration.link_existing_decisions(apps, SimpleNamespace(connection=connection))
+    summary = approval_summary(flow)
+    assert summary["rejected"] == ([admin.nickname] if delegated else [])
+    assert summary["historical_rejected"] == ([] if delegated else [flow.reviewer.username])
+    assert flow.api.delete(f"/api/account/users/{flow.reviewer.pk}/").status_code == 200
+    assert approval_summary(flow)["rejected"] == summary["rejected"]
+    assert approval_summary(flow)["historical_rejected"] == summary["historical_rejected"]
+
+
 @pytest.mark.parametrize("approved_nodes", [0, 1, 2])
 def test_initiator_terminates_at_any_running_node(flow, approved_nodes):
     for _ in range(approved_nodes):
@@ -303,6 +404,9 @@ def test_release_history_filter_accepts_legacy_uuid_representation(flow):
     response = flow.api.get("/api/workflow/instances/", {"biz_type": "release", "biz_id": str(flow.release.id)})
     assert response.status_code == 200
     assert str(flow.instance.id) in [item["id"] for item in response.data["data"]["results"]]
+    assert approval_summary(flow)["pending"] == [flow.reviewer.username]
+    WorkflowInstance.objects.filter(pk=flow.instance.pk).update(source_biz_id=str(flow.project.pk))
+    assert approval_summary(flow) is None
 
 
 def test_legacy_history_does_not_leak_after_release_deleted(flow):

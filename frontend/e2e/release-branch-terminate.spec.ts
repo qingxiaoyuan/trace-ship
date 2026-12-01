@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -9,9 +9,7 @@ const fixture = JSON.parse(readFileSync(process.env.SMOKE_MANIFEST!, 'utf8')) as
 const sample = fixture.release_flow;
 const reportDir = process.env.SMOKE_REPORT_DIR!;
 
-test('正式版按分支创建、生成说明并进入后续审批节点后，发起人可终止并回到草稿', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
+async function openReleaseForm(page: Page) {
   await page.goto('/login');
   await page.getByRole('button', { name: '本地账号', exact: true }).click();
   await page.getByPlaceholder('请输入本地账号').fill(fixture.operator.username);
@@ -21,6 +19,33 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await page.goto(`/releases/create?project_id=${sample.project_id}`);
   await page.getByLabel('目标仓库', { exact: true }).click();
   await page.locator('.ant-select-item-option-content').filter({ hasText: sample.repository_name }).click();
+}
+
+test('Beta 空审批链直接发布后在我发起的显示结果并可打开本次发布', async ({ page }) => {
+  await openReleaseForm(page);
+  await page.getByRole('button', { name: /^Beta/ }).click();
+  await page.getByLabel('分支', { exact: true }).click();
+  await page.locator('.ant-select-item-option-content').filter({ hasText: /^main$/ }).click();
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Tag 名', { exact: true }).fill('V.5.2.51-beta');
+  await page.getByRole('button', { name: '创建发布', exact: true }).click();
+  const response = page.waitForResponse(r => r.url().endsWith('/submit-audit/'));
+  await page.getByRole('button', { name: '提交审批', exact: true }).click();
+  const result = (await (await response).json()).data;
+  expect(result).toMatchObject({ status: 'released', workflow_instance_id: null });
+  await expect(page).toHaveURL(/\/workflows\?tab=initiated$/);
+  const notice = page.getByRole('status').filter({ hasText: '已直接发布' });
+  await expect(notice).toContainText('本次无需审批');
+  await expect(notice.getByRole('link')).toHaveAttribute('href', `/releases/${result.id}`);
+  await notice.getByRole('link').click();
+  await expect(page.getByRole('heading', { name: /5\.2\.51/ })).toBeVisible();
+  await expect(page.getByText('已发布', { exact: true }).first()).toBeVisible();
+});
+
+test('正式版按分支创建、生成说明并进入后续审批节点后，发起人可终止并回到草稿', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await openReleaseForm(page);
   await page.getByLabel('分支', { exact: true }).click();
   await page.locator('.ant-select-item-option-content').filter({ hasText: /^main$/ }).click();
   await page.getByRole('combobox', { name: '发布提交', exact: true }).click();
@@ -42,7 +67,7 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   expect(created.status()).toBe(201);
   expect(created.request().postDataJSON()).toMatchObject({ release_type: 'formal', branch: sample.branch, source_commit: sample.git_hash });
   expect(created.request().postDataJSON().source_rc).toBeUndefined();
-  const release = (await created.json()).data as { id: string; source_rc: string | null; git_hash: string };
+  const release = (await created.json()).data as { id: string; version: string; source_rc: string | null; git_hash: string };
   expect(release).toMatchObject({ source_rc: null, git_hash: sample.git_hash });
   const generated = await generatedResponse;
   expect(generated.status()).toBe(200);
@@ -56,6 +81,10 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   expect(submitted.status()).toBe(200);
   const instanceId = (await submitted.json()).data.workflow_instance_id as string;
   expect(instanceId).toBeTruthy();
+  await expect(page).toHaveURL(/\/workflows\?tab=initiated$/);
+  await expect(page.getByText('流程状态 / 当前节点', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByText(`审批发布 ${release.version}`, { exact: true }).filter({ visible: true })).toBeVisible();
+  await page.screenshot({ path: path.join(reportDir, 'release-initiated-list.png') });
 
   await page.goto(`/workflows/${instanceId}`);
   await page.getByRole('dialog', { name: /事项提醒/ }).getByRole('button', { name: '知道了', exact: true }).click();
@@ -124,6 +153,10 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await expect(page).toHaveURL(/\/workflows$/);
   await page.goto(`/releases/${release.id}`);
   await expect(page.getByRole('button', { name: '终止流程', exact: true })).toBeVisible();
+  const timeline = page.getByRole('region', { name: '发布流程', exact: true });
+  await expect(timeline).toContainText('待审批：冒烟审批人');
+  await expect(timeline).toContainText('已通过：冒烟管理员');
+  await timeline.screenshot({ path: path.join(reportDir, 'release-approvers-desktop.png') });
   const sourcePanel = page.getByRole('region', { name: '发布代码', exact: true });
   await expect(sourcePanel).toHaveCount(1);
   await expect(sourcePanel.getByText('代码分支', { exact: true })).toBeVisible();
@@ -135,6 +168,8 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await sourcePanel.getByRole('button', { name: '收起完整提交号', exact: true }).click();
   await sourcePanel.screenshot({ path: path.join(reportDir, 'release-source-desktop.png') });
   await page.setViewportSize({ width: 375, height: 812 });
+  await expect(timeline).toContainText('待审批：冒烟审批人');
+  await timeline.screenshot({ path: path.join(reportDir, 'release-approvers-mobile.png') });
   await sourcePanel.scrollIntoViewIfNeeded();
   expect((await sourcePanel.getByRole('button', { name: '查看完整提交号', exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(36);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
@@ -174,7 +209,9 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   const detailResponse = page.waitForResponse(response => response.url().endsWith(`/api/releases/${release.id}/`));
   await page.goto(`/releases/${release.id}`);
   const restored = (await (await detailResponse).json()).data;
-  expect(restored).toMatchObject({ status: 'draft', workflow_instance: null, source_rc: null, git_hash: sample.git_hash });
+  expect(restored).toMatchObject({ status: 'draft', workflow_instance: null, approval_summary: null, source_rc: null, git_hash: sample.git_hash });
+  await expect(timeline).toContainText('待提交');
+  await expect(timeline).not.toContainText('已通过：');
   await expect(page.getByRole('button', { name: '提交审批', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: '发布代码', exact: true })).toHaveCount(1);
   await expect(page.getByRole('button', { name: '选择发布提交', exact: true })).toBeVisible();

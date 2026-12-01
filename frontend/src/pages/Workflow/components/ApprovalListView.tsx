@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, ChevronRight, GitBranch, Rocket } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
@@ -77,6 +77,7 @@ function RowProgress({ value }: { value: ReturnType<typeof rowProgress> }) {
 export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
   const user = useAuthStore((state) => state.user);
   const [params, setParams] = useSearchParams();
+  const directRelease = (useLocation().state as { directRelease?: { id: string; version: string } } | null)?.directRelease;
   const tab = tabItems.find(item => item.key === params.get('tab'))?.key || 'todo';
   const activeTab = tab === 'all' && !user?.is_superuser ? 'todo' : tab;
   const statusParam = params.get('status') || '';
@@ -156,6 +157,13 @@ export function ApprovalListView({ onOpenDetail }: ApprovalListViewProps) {
       </select>}
 
       <PermissionAlert error={activeQuery.error} className="rounded-xl" />
+
+      {activeTab === 'initiated' && directRelease && (
+        <p role="status" className="flex flex-wrap items-center gap-x-3 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {directRelease.version} 已直接发布。本次无需审批，列表中没有对应的审批申请。
+          <Link to={`/releases/${directRelease.id}`} className="inline-flex min-h-9 items-center font-medium underline">查看发布详情</Link>
+        </p>
+      )}
 
       {/* 列表卡片 */}
       <div className="tech-card overflow-hidden rounded-xl">

@@ -56,6 +56,7 @@ export default function ReleaseDetail() {
     queryKey: ['release', id],
     queryFn: () => releaseApi.getRelease(id || ''),
     enabled: !!id,
+    refetchOnWindowFocus: (query) => query.state.data?.status === 'pending',
   });
   const { data: project } = useQuery({
     queryKey: ['project', release?.project],

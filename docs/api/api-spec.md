@@ -1129,6 +1129,7 @@
     "release_type_display": "正式",
     "status": "draft",
     "status_display": "草稿",
+    "approval_summary": null,
     "release_doc": "| 项目 | 内容 |\n| --- | --- |\n...",
     "related_changes": [],
     "updates": [],
@@ -1162,6 +1163,10 @@
 ```
 
 `release_doc` 为 Markdown 格式字符串（两列表格），可手动编辑。
+
+`approval_summary` 为本轮审批人员摘要。草稿或无法核对发布和流程归属时为 `null`。历史 UUID 支持大小写和不同连字符写法。`status` 为流程状态，`pending` 为当前节点仍有待办的人员名单，`ai_node` 表示当前停在 AI 审查节点。
+
+`approved`、`rejected` 只列能够核验的实际操作者。新决策日志保留流程实例和人员快照；升级时通过仍存在的任务回填流程关联。原指派账号删除后仍可查阅已关联的记录。旧通过日志中的指派人列入 `historical_approved`，无法区分指派人与实际驳回人的旧日志单列于 `historical_rejected`。升级前已经丢失任务关联的日志不归入猜测的流程。或签联动结束的任务不计为人工操作。
 
 ### 8.4 更新发布申请
 

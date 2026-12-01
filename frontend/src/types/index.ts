@@ -147,6 +147,17 @@ export interface Release {
 
   source_rc?: string | null;
   workflow_instance?: string | null;
+  approval_summary?: {
+    status: WorkflowInstance['status'];
+    pending: string[];
+    approved: string[];
+    rejected: string[];
+    /** 旧通过日志只保存当时的任务审批人。 */
+    historical_approved: string[];
+    /** 旧驳回日志中的人员，实际操作者无法核验。 */
+    historical_rejected?: string[];
+    ai_node: boolean;
+  } | null;
   revision_update_required?: boolean;
   /** 历史返修申请仅保留查询，须新建发布。 */
   has_revision_history?: boolean;

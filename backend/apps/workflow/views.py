@@ -539,7 +539,7 @@ class WorkflowTaskViewSet(StandardReadOnlyModelViewSet):
         task = self.get_object()
         comment = request.data.get("comment", "")
         try:
-            instance = WorkflowEngine.process_task(task, "approve", comment)
+            instance = WorkflowEngine.process_task(task, "approve", comment, actor=request.user)
             if instance.status == "completed":
                 ReleaseService.handle_workflow_completed(instance)
         except serializers.ValidationError as exc:
