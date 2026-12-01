@@ -29,6 +29,8 @@ export function BranchCommitSelect({ project, repository, branch, value, onChang
   }));
   return <div>
     <Select id={id} aria-label="发布提交" className="w-full" value={value} disabled={disabled}
+      // 弹窗正文可以滚动，下拉层挂在外层容器，切换视口时退场动画也受弹窗边界约束。
+      getPopupContainer={(trigger: HTMLElement) => trigger.closest<HTMLElement>('.ant-modal-container') ?? trigger.ownerDocument.body}
       placeholder="默认使用分支最新提交" allowClear onChange={onChange}
       onOpenChange={open => { if (open) setOpened(true); }}
       loading={history.isFetching} options={options}

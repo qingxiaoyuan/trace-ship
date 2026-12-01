@@ -204,8 +204,10 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
   await dialog.getByRole('button', { name: '确认更新', exact: true }).click();
   await expect(dialog).toBeHidden();
   await selectCommit.click();
-  await dialog.getByRole('combobox', { name: '发布提交', exact: true }).click();
-  await page.locator('.ant-select-item-option-content').filter({ hasText: '待发布修复' }).click();
+  const commitSelect = dialog.getByRole('combobox', { name: '发布提交', exact: true });
+  const historicalCommit = dialog.locator('.ant-select-item-option-content').filter({ hasText: '待发布修复' });
+  await commitSelect.click();
+  await historicalCommit.click();
   const range = dialog.getByRole('region', { name: '本次正式发布范围' });
   await expect(range.getByText('V.5.2.38', { exact: true })).toBeVisible();
   await range.getByText('查看 1 条提交和 0 条 MR').click();
@@ -218,6 +220,10 @@ test('正式版按分支创建、生成说明并进入后续审批节点后，�
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await dialog.screenshot({ path: path.join(reportDir, `formal-reselection-${width}.png`) });
   }
+  await commitSelect.click();
+  await expect(historicalCommit).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await historicalCommit.click();
   const changed = page.waitForResponse(response => response.url().endsWith('/branch-update/') && response.request().method() === 'POST');
   await dialog.getByRole('button', { name: '确认更新', exact: true }).click();
   expect((await (await changed).json()).data).toMatchObject({ git_hash: sample.git_hash, release_doc: '' });
