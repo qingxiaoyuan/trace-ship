@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { App, ConfigProvider } from 'antd';
 import request from '@/api/request';
 import { useAuthStore } from '@/stores/authStore';
+import type { Release } from '@/types';
 import ReleaseDetail from './Detail';
 
 const originalAdapter = request.defaults.adapter;
@@ -12,6 +13,7 @@ const originalUser = useAuthStore.getState().user;
 let projectRole = 'maintainer';
 let releaseStatus = 'released';
 let releaseDoc = '发布说明正文';
+let approvalSummary: Release['approval_summary'];
 let formalRelease = false;
 let formalRcSource = true;
 let revisionHistory = false;
@@ -22,6 +24,7 @@ beforeEach(() => {
   projectRole = 'maintainer';
   releaseStatus = 'released';
   releaseDoc = '发布说明正文';
+  approvalSummary = null;
   formalRelease = false;
   formalRcSource = true;
   revisionHistory = false;
@@ -44,7 +47,7 @@ beforeEach(() => {
       base_tag: '', base_git_hash: '', head_hash: 'b'.repeat(40), first_release: true,
       no_changes: false, warnings: [], commits: [], merge_requests: [], parsed_updates: [],
     } : config.url?.endsWith('/review-issues/') || config.url?.endsWith('/oa-archive/records/') ? [] : {
-      id: 'release', project: 'project', version: 'V1.0.0', status: releaseStatus,
+      id: 'release', project: 'project', version: 'V1.0.0', status: releaseStatus, approval_summary: approvalSummary,
       release_type: formalRelease ? 'formal' : 'rc', source_rc: formalRelease && formalRcSource ? 'source-rc' : undefined,
       rejected_reason: '推 tag 失败',
       release_doc: releaseDoc, has_revision_history: revisionHistory, can_review: false, can_reply: false, package_tasks: [],
@@ -61,6 +64,24 @@ afterEach(() => {
 });
 
 describe('维保发布详情', () => {
+  it.each(['released', 'rejected'])('%s 的发布流程按处理结果显示审批人', async (status) => {
+    releaseStatus = status;
+    approvalSummary = {
+      status: status === 'released' ? 'completed' : 'rejected', pending: [], ai_node: false,
+      approved: ['陈工'], historical_approved: ['刘工'], rejected: status === 'rejected' ? ['王工'] : [],
+      historical_rejected: status === 'rejected' ? ['赵工'] : [],
+    };
+    render(<QueryClientProvider client={new QueryClient()}><App><MemoryRouter initialEntries={['/releases/release']}>
+      <Routes><Route path="/releases/:id" element={<ReleaseDetail />} /></Routes>
+    </MemoryRouter></App></QueryClientProvider>);
+    const timeline = await screen.findByRole('region', { name: '发布流程' });
+    expect(timeline.textContent).toContain('已通过：陈工');
+    expect(timeline.textContent).toContain('历史通过任务审批人：刘工');
+    expect(timeline.textContent?.includes('已驳回：王工')).toBe(status === 'rejected');
+    expect(timeline.textContent?.includes('历史驳回记录：赵工（实际操作者未核实）')).toBe(status === 'rejected');
+    expect(timeline.textContent).not.toContain('待审批：');
+  });
+
   it('同一发布的数据多次更新后只保留一份代码来源信息', async () => {
     projectRole = 'manager'; releaseStatus = 'pending'; formalRelease = true; formalRcSource = false;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

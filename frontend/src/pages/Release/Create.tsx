@@ -70,7 +70,6 @@ export default function ReleaseCreate() {
   const projectIdFromQuery = searchParams.get('project_id') || undefined;
   const { message } = useAppMessage();
   const [form] = Form.useForm();
-  const [currentStep, setCurrentStep] = useState(0);
   const [createdRelease, setCreatedRelease] = useState<Release | null>(null);
   const [docRows, setDocRows] = useState<MdTableRow[]>([]);
   const [docSaved, setDocSaved] = useState(true);
@@ -290,7 +289,6 @@ export default function ReleaseCreate() {
     onSuccess: (release) => {
       setCreatedRelease(release);
       message.success('发布草稿创建成功');
-      setCurrentStep(1);
       generateDocMutation.mutate(release.id);
     },
   });
@@ -315,11 +313,9 @@ export default function ReleaseCreate() {
 
   const submitMutation = useMutation({
     mutationFn: (id: string) => releaseApi.submitAudit(id),
-    onSuccess: () => {
-      message.success('提交审批成功');
-      setCurrentStep(2);
-    },
   });
+  const submitting = submitMutation.isPending || submitMutation.isSuccess;
+  const currentStep = createdRelease ? (submitting ? 2 : 1) : 0;
 
   const resetSource = () => {
     form.setFieldsValue({ source_rc: undefined, source_commit: undefined, tag_name: undefined });
@@ -343,7 +339,17 @@ export default function ReleaseCreate() {
   };
 
   const handleSubmitAudit = () => {
-    if (createdRelease?.id && docSaved) submitMutation.mutate(createdRelease.id);
+    if (!createdRelease || !docSaved || submitting) return;
+    submitMutation.mutate(createdRelease.id, {
+      onSuccess: (result) => {
+        const directRelease = result.status === 'released' && !result.workflow_instance_id;
+        if (!directRelease) message.success('提交审批成功');
+        navigate('/workflows?tab=initiated', {
+          replace: true,
+          state: directRelease ? { directRelease: { id: result.id, version: createdRelease.version } } : null,
+        });
+      },
+    });
   };
 
   const handleSaveDoc = () => {
@@ -420,7 +426,7 @@ export default function ReleaseCreate() {
       </div>
 
       {/* ========== 步骤 1：填写表单 ========== */}
-      {currentStep === 0 && (
+      {!createdRelease && (
         <>
         <Form form={form} disabled={createMutation.isPending} layout="vertical" onFinish={(v) => createMutation.mutate(v)} requiredMark={false}>
           {/* 1. 基础配置 */}
@@ -1121,7 +1127,7 @@ export default function ReleaseCreate() {
       )}
 
       {/* ========== 步骤 2：编辑发布说明（表格组件，无表头） ========== */}
-      {currentStep >= 1 && createdRelease && (
+      {createdRelease && (
         <div className="space-y-5">
           {createdRelease.release_type === 'formal' ? <p className="text-sm text-slate-500">正式版须经配置好的非空人工审批流程确认；来源与版本已固定，审批跨天不自动改名。</p> : null}
           {submitMutation.error ? <p role="alert" className="text-red-700">{submitMutation.error.message}</p> : null}
@@ -1215,10 +1221,10 @@ export default function ReleaseCreate() {
             <button
               type="button"
               onClick={handleSubmitAudit}
-              disabled={currentStep === 2 || submitMutation.isPending || !docSaved || !docRows.length}
+              disabled={submitting || !docSaved || !docRows.length}
               className="btn-glow inline-flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-[13px] font-medium text-white disabled:opacity-60"
             >
-              {currentStep === 2 ? '已提交审批' : submitMutation.isPending ? '提交中…' : '提交审批'}
+              {submitting ? '提交中…' : '提交审批'}
             </button>
           </div>
         </div>

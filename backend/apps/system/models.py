@@ -81,6 +81,7 @@ class OperationLog(models.Model):
     action = models.CharField(max_length=100, verbose_name="动作")
     resource_type = models.CharField(max_length=100, verbose_name="资源类型")
     resource_id = models.CharField(max_length=200, blank=True, verbose_name="资源ID")
+    workflow_instance_id = models.UUIDField(null=True, blank=True, editable=False, db_index=True, verbose_name="审批决策所属流程")
     detail = models.JSONField(default=dict, verbose_name="详情")
     result = models.CharField(
         max_length=20,

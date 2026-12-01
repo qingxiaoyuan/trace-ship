@@ -393,7 +393,7 @@ class WorkflowEngine:
                         raise serializers.ValidationError({"workflow": "无法核验本轮发布与审批身份"})
                     if release is not None:
                         assert_no_pending(release)
-                cls._handle_approve(task, comment, now)
+                cls._handle_approve(task, comment, now, actor=actor)
             elif action == "reject":
                 cls._handle_reject(task, comment, now, actor=actor)
             elif action == "transfer":
@@ -482,7 +482,7 @@ class WorkflowEngine:
         cls._handle_reject(task, comment, now, actor=actor)
 
     @classmethod
-    def _handle_approve(cls, task: WorkflowTask, comment: str, now) -> None:
+    def _handle_approve(cls, task: WorkflowTask, comment: str, now, actor: User | None = None) -> None:
         """
         处理通过动作
 
@@ -521,10 +521,10 @@ class WorkflowEngine:
         if instance.status == "completed":
             NotificationService.notify_task_approved(task, comment)
         OperationLogService.log_workflow(
-            user=task.approver,
+            user=actor or task.approver,
             task=task,
             action="approve",
-            detail={"comment": comment, "instance_status": instance.status},
+            detail={"comment": comment, "instance_status": instance.status, "actor_recorded": actor is not None},
         )
 
     @classmethod
@@ -566,7 +566,7 @@ class WorkflowEngine:
             user=actor or task.approver,
             task=task,
             action="reject",
-            detail={"comment": comment},
+            detail={"comment": comment, "actor_recorded": actor is not None},
         )
 
     @classmethod

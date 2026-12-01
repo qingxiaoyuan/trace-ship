@@ -80,6 +80,7 @@ class OperationLogService:
         result: str = "success",
         detail: dict[str, Any] | None = None,
         ip: str = "",
+        workflow_instance_id=None,
     ) -> OperationLog:
         """
         记录操作日志
@@ -104,6 +105,7 @@ class OperationLogService:
             action=action,
             resource_type=resource_type,
             resource_id=resource_id,
+            workflow_instance_id=workflow_instance_id,
             description=description,
             result=result,
             detail=detail or {},
@@ -151,12 +153,15 @@ class OperationLogService:
             "transfer": "转交审批",
             "revoke": "撤销流程",
         }
+        if action in ("approve", "reject") and user:
+            detail = {**(detail or {}), "recorded_user_id": str(user.pk), "recorded_user_name": str(user)}
         return OperationLogService.log(
             user=user,
             module="工作流审批",
             action=action,
             resource_type="workflow_task",
             resource_id=str(task.id),
+            workflow_instance_id=task.instance_id if action in ("approve", "reject") else None,
             description=f"{action_map.get(action, action)} {task.instance.biz_id}",
             result=result,
             detail=detail,

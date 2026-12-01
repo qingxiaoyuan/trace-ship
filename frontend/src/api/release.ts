@@ -77,7 +77,7 @@ export const releaseApi = {
       release_doc: releaseDoc,
     }),
   submitAudit: (id: string) =>
-    post<{ id: string; status: string; workflow_instance_id?: string }>(`/releases/${id}/submit-audit/`, {}),
+    post<{ id: string; status: Release['status']; workflow_instance_id: string | null }>(`/releases/${id}/submit-audit/`, {}),
   pushTag: (id: string) => post<Release>(`/releases/${id}/push-tag/`, {}),
   /** 推 tag 失败后重试（仅审批已通过、推 tag 环节失败的已驳回发布可用） */
   retryPushTag: (id: string) => post<Release>(`/releases/${id}/retry-push-tag/`, {}),

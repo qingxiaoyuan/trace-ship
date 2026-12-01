@@ -85,6 +85,8 @@ def main() -> None:
     project = Project.objects.create(name="隔离冒烟项目_用于手机窄屏完整阅读的超长项目名称", code="SMOKE", leader=owner, status=1)
     ProjectMember.objects.create(project=project, user=owner, role="manager")
     ProjectMember.objects.create(project=project, user=reader, role="maintainer")
+    review_owner = User.objects.create_user(username="smoke_reviewer", password=password, nickname="冒烟审批人")
+    ProjectMember.objects.create(project=project, user=review_owner, role="manager")
     repository = Repository.objects.create(
         name="虚构交付仓库",
         repo_type="git",
@@ -105,9 +107,10 @@ def main() -> None:
         repository=repository, project=project, name="冒烟正式发布流程", release_type="formal",
         node_config=[{
             "node_id": f"approval_{index}", "node_name": f"第 {index} 轮审批", "mode": "any",
-            "approvers": [{"type": "user", "user_id": str(owner.id)}],
+            "approvers": [{"type": "user", "user_id": str(review_owner.id if index == 2 else owner.id)}],
         } for index in range(1, 4)],
     )
+    WorkflowDefinition.objects.create(repository=repository, project=project, name="Beta 直接发布", release_type="beta", node_config=[])
     manual_additions = (
         "# 手机完整阅读验收\n\n表格外首段：在生产生成说明后追加的合法手动编辑边界样本。\n\n"
         "| 项目 | 内容 |\n| --- | --- |\n"
@@ -181,6 +184,8 @@ def main() -> None:
 
     PackageService.dispatch_task = staticmethod(record_dispatch)
 
+    sample_tags = []
+
     class SampleRepository:
         """固定远端 Tag / 提交样本，发布与审批业务仍走生产实现。"""
 
@@ -189,10 +194,17 @@ def main() -> None:
                 return [TagInfo(name="VA.88.1.0_oa", commit_hash="8" * 40)]
             if repo_identity != repository.external_identity:
                 raise RuntimeError("冒烟样本禁止查询其他仓库")
-            return [TagInfo(name=item.tag_name, commit_hash=item.git_hash) for item in reading_releases] + [
+            return sample_tags + [TagInfo(name=item.tag_name, commit_hash=item.git_hash) for item in reading_releases] + [
                 TagInfo(name="V.5.2.39", commit_hash="2" * 40),
                 TagInfo(name="V.5.2.38", commit_hash="1" * 40),
             ]
+
+        def create_tag(self, repo_identity: str, tag_name: str, commit_hash: str, message: str = ""):
+            if repo_identity != repository.external_identity or commit_hash != "a" * 40:
+                raise RuntimeError("直接发布样本只接受隔离仓库 main 的固定提交")
+            tag = TagInfo(name=tag_name, commit_hash=commit_hash, message=message)
+            sample_tags.append(tag)
+            return tag
 
         def get_branch(self, repo_identity: str, branch_name: str):
             from utils.provider.base import BranchInfo
@@ -368,8 +380,6 @@ def main() -> None:
         }
     from browser_review_sample import create_review_sample
 
-    review_owner = User.objects.create_user(username="smoke_reviewer", password=password, nickname="冒烟审批人")
-    ProjectMember.objects.create(project=project, user=review_owner, role="manager")
     manifest["ai_review"] = {
         **create_review_sample(project, repository, review_owner), "username": review_owner.username,
     }

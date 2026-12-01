@@ -6,6 +6,29 @@ import type { Release } from '@/types';
 /** 流程节点状态 */
 type NodeState = 'done' | 'running' | 'pending';
 
+function approvalDescription(release: Release): string {
+  if (release.status === 'draft') return '待提交';
+  const summary = release.approval_summary;
+  if (!summary) return release.status === 'pending' ? '暂无当前审批人记录' : '无人工审批记录';
+
+  const lines: string[] = [];
+  if (summary.status === 'running') {
+    if (summary.pending.length) lines.push(`待审批：${summary.pending.join('、')}`);
+    else lines.push(summary.ai_node ? '当前节点：AI 代码审查' : '暂无当前审批人记录');
+  }
+  if (summary.approved.length) lines.push(`已通过：${summary.approved.join('、')}`);
+  if (summary.rejected.length) lines.push(`已驳回：${summary.rejected.join('、')}`);
+  if (summary.historical_approved.length) lines.push(`历史通过任务审批人：${summary.historical_approved.join('、')}`);
+  if (summary.historical_rejected?.length) lines.push(`历史驳回记录：${summary.historical_rejected.join('、')}（实际操作者未核实）`);
+  if (summary.status === 'completed' && !summary.approved.length && !summary.historical_approved.length) {
+    lines.push('审批通过，未记录审批人');
+  }
+  if (summary.status === 'rejected' && !summary.rejected.length && !summary.historical_rejected?.length) {
+    lines.push('审批驳回，未记录驳回人');
+  }
+  return lines.join('\n') || '无人工审批记录';
+}
+
 /** 发布流程节点定义：根据 release.status 判断每个节点状态 */
 const flowNodes: {
   key: string;
@@ -35,7 +58,7 @@ const flowNodes: {
     name: '提交审批',
     icon: GitPullRequestArrow,
     stateOf: (s) => (s === 'draft' ? 'pending' : s === 'pending' ? 'running' : 'done'),
-    sub: (r) => (r.status === 'pending' ? '等待审批' : r.status === 'released' ? '审批通过' : r.status === 'rejected' ? '审批驳回' : '待提交'),
+    sub: approvalDescription,
   },
   {
     key: 'tag',
@@ -82,20 +105,20 @@ function TimelineNode({
         </div>
         {!isLast ? <div className="mt-1 w-px flex-1 bg-indigo-100" /> : null}
       </div>
-      <div className={`flex-1 ${isLast ? '' : 'pb-5'}`}>
+      <div className={`min-w-0 flex-1 ${isLast ? '' : 'pb-5'}`}>
         <div className="flex items-center justify-between">
           <div className={`text-[13px] font-medium ${nameClass}`}>{name}</div>
           <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium max-md:text-xs ${badge.cls}`}>
             {badge.text}
           </span>
         </div>
-        <div className="mt-0.5 text-[11px] text-slate-400">{sub}</div>
+        <div className="mt-0.5 whitespace-pre-line text-xs leading-5 text-slate-500 [overflow-wrap:anywhere]">{sub}</div>
       </div>
     </div>
   );
 }
 
-/** 发布流程时间线（基于发布状态，不依赖 workflow_instance） */
+/** 发布流程时间线，桌面与紧凑布局共用审批摘要。 */
 export function ReleaseTimeline({ release, compact = false }: { release: Release; compact?: boolean }) {
   const rejected = release.status === 'rejected';
 
@@ -118,7 +141,7 @@ export function ReleaseTimeline({ release, compact = false }: { release: Release
         </div>
         <div className="flex min-w-0 flex-1 items-start justify-between gap-3 pb-[17px] leading-7">
           <span className="shrink-0 text-[12px] font-medium text-[#24324b]">{node.name}</span>
-          <span className="min-w-0 break-words text-right text-[11px] text-[#76869f] [overflow-wrap:anywhere]">{description}</span>
+          <span className="min-w-0 whitespace-pre-line break-words text-right text-[11px] text-[#76869f] [overflow-wrap:anywhere]">{description}</span>
         </div>
       </div>;
     })}
@@ -126,7 +149,7 @@ export function ReleaseTimeline({ release, compact = false }: { release: Release
   </section>;
 
   return (
-    <div className="tech-card rounded-xl p-5">
+    <section aria-label="发布流程" className="tech-card rounded-xl p-5">
       <h3 className="mb-4 text-[15px] font-semibold tracking-tight text-slate-900">发布流程</h3>
       <div className="space-y-0">
         {flowNodes.map((node, idx) => {
@@ -150,6 +173,6 @@ export function ReleaseTimeline({ release, compact = false }: { release: Release
           驳回原因：{release.rejected_reason}
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }

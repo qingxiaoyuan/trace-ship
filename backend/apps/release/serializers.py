@@ -3,6 +3,8 @@
 
 包含发布记录（ReleaseRecord）和发布关联提交（ReleaseCommit）的序列化器。
 """
+from uuid import UUID
+
 from django.db.models import Count, Q
 from rest_framework import serializers
 
@@ -14,6 +16,7 @@ from apps.release.models import (
     ReleaseReviewReply,
 )
 from apps.repository.models import Repository
+from apps.system.models import OperationLog
 
 
 class ReleaseRecordSerializer(serializers.ModelSerializer):
@@ -45,6 +48,7 @@ class ReleaseRecordSerializer(serializers.ModelSerializer):
     source_commit = serializers.CharField(required=False, write_only=True, max_length=64)
     source_rc = serializers.UUIDField(required=False, allow_null=True, write_only=True)
     package_tasks = serializers.SerializerMethodField()
+    approval_summary = serializers.SerializerMethodField()
     review_issue_counts = serializers.SerializerMethodField()
     can_review = serializers.SerializerMethodField()
     can_reply = serializers.SerializerMethodField()
@@ -58,6 +62,45 @@ class ReleaseRecordSerializer(serializers.ModelSerializer):
         return [{"status": item.status, "message": item.message, "protected_by": item.protected_by,
                  "created_at": item.created_at, "actor_id": item.actor_id, "actor_name": str(item.actor) if item.actor else "已删除账号"}
                 for item in obj.cleanup_attempts.select_related("actor").order_by("created_at")]
+
+    def get_approval_summary(self, obj: ReleaseRecord) -> dict | None:
+        """只展示本次发布的待办与决策记录，不把或签联动结束的任务计为人工审批。"""
+        instance = obj.workflow_instance
+        if (obj.status == "draft" or not instance or instance.biz_type != "release"
+                or (instance.source_project_id and instance.source_project_id != obj.project_id)):
+            return None
+        try:
+            if UUID(instance.biz_id) != obj.pk or (instance.source_biz_id and UUID(instance.source_biz_id) != obj.pk):
+                return None
+        except (ValueError, TypeError, AttributeError):
+            return None
+
+        pending = {}
+        if instance.status == "running":
+            tasks = instance.tasks.filter(status="pending", node_id=instance.current_node_id).select_related("approver")
+            for task in tasks.order_by("created_at", "pk"):
+                pending[task.approver_id] = str(task.approver)
+
+        decisions = {"approved": {}, "rejected": {}, "historical_approved": {}, "historical_rejected": {}}
+        logs = OperationLog.objects.filter(
+            module="工作流审批", resource_type="workflow_task", workflow_instance_id=instance.pk,
+            action__in=["approve", "reject"], result="success",
+        ).order_by("created_at", "pk").values_list(
+            "action", "user_id", "user__nickname", "user__username", "detail__actor_recorded",
+            "detail__recorded_user_id", "detail__recorded_user_name", "pk",
+        )
+        for action, user_id, nickname, username, actor_recorded, recorded_id, recorded_name, log_id in logs:
+            group = "approved" if action == "approve" else "rejected"
+            if actor_recorded is not True:
+                group = f"historical_{group}"
+            decisions[group][str(recorded_id or user_id or log_id)] = recorded_name or nickname or username or "已删除账号"
+
+        return {
+            "status": instance.status,
+            "pending": list(pending.values()),
+            "ai_node": instance.status == "running" and not pending and instance.ai_reviews.filter(node_id=instance.current_node_id).exists(),
+            **{key: list(names.values()) for key, names in decisions.items()},
+        }
 
     class Meta:
         model = ReleaseRecord
@@ -75,7 +118,7 @@ class ReleaseRecordSerializer(serializers.ModelSerializer):
             "package_config_ids",
             "review_issue_counts", "can_review", "can_reply",
             "publisher", "publisher_name",
-            "package_tasks",
+            "package_tasks", "approval_summary",
             "rejected_reason", "released_at", "created_at", "updated_at",
         ]
         read_only_fields = [
