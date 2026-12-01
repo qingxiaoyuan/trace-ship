@@ -86,7 +86,15 @@ def current_node_name(instance: WorkflowInstance) -> str:
     return ""
 
 
-class WorkflowDefinitionSerializer(serializers.ModelSerializer):
+class WorkflowDefinitionAccessSerializer(serializers.ModelSerializer):
+    can_edit = serializers.SerializerMethodField()
+
+    def get_can_edit(self, obj: WorkflowDefinition) -> bool:
+        view = self.context.get("view")
+        return view is not None and view.repository_access.can_edit_definition(obj)
+
+
+class WorkflowDefinitionSerializer(WorkflowDefinitionAccessSerializer):
     """
     工作流定义序列化器
 
@@ -97,7 +105,7 @@ class WorkflowDefinitionSerializer(serializers.ModelSerializer):
         model = WorkflowDefinition
         fields = [
             "id", "repository", "project", "name", "biz_type", "release_type",
-            "node_config", "graph_data",
+            "can_edit", "node_config", "graph_data",
             "is_active", "created_by", "created_at", "updated_at",
         ]
         read_only_fields = [
@@ -149,7 +157,7 @@ class WorkflowDefinitionSerializer(serializers.ModelSerializer):
         return WorkflowEngine._build_graph_data(node_config)
 
 
-class WorkflowDefinitionListSerializer(serializers.ModelSerializer):
+class WorkflowDefinitionListSerializer(WorkflowDefinitionAccessSerializer):
     """
     工作流定义列表序列化器
 
@@ -160,7 +168,7 @@ class WorkflowDefinitionListSerializer(serializers.ModelSerializer):
         model = WorkflowDefinition
         fields = [
             "id", "repository", "project", "name", "biz_type", "release_type",
-            "node_config", "graph_data", "is_active", "created_at",
+            "can_edit", "node_config", "graph_data", "is_active", "created_at",
         ]
         read_only_fields = ["graph_data"]
 

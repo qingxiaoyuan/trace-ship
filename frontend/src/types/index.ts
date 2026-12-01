@@ -884,6 +884,13 @@ export interface Repository {
   created_by?: string | null;
   created_by_name?: string;
   owner_name?: string;
+  /** 仓库详情返回当前用户的连接测试权限。 */
+  can_test_connection?: boolean;
+  can_sync_branches?: boolean;
+  can_sync_commits?: boolean;
+  can_manage?: boolean;
+  /** 当前用户对仓库及级联数据有删除权限，实际删除另查发布和打包依赖。 */
+  can_delete?: boolean;
   owner_in_project?: boolean | null;
 }
 
@@ -1050,6 +1057,7 @@ export interface WorkflowEdge {
 }
 
 export interface WorkflowDefinition {
+  can_edit?: boolean;
   id: string;
   repository?: string;
   project?: string;

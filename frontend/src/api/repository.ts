@@ -31,7 +31,7 @@ export const repositoryApi = {
     patch<Repository>(`/repositories/${id}/`, data),
   deleteRepository: (id: string) => del<null>(`/repositories/${id}/`),
   testRepository: (id: string) =>
-    post<{ connected: boolean; detail?: string }>(`/repositories/${id}/test/`, {}),
+    post<{ connected: boolean; detail?: string }>(`/repositories/${id}/test/`, {}, { timeout: 45000, silent: true }),
   syncCommits: (id: string) => post<unknown>(`/repositories/${id}/sync-commits/`, {}),
   syncBranches: (id: string) =>
     post<{ synced_count: number; total: number; detail?: string }>(
@@ -41,7 +41,7 @@ export const repositoryApi = {
   getVendors: () => get<{ value: string; label: string }[]>('/repositories/vendors/'),
   getBranches: (id: string) => get<RepositoryBranch[]>(`/repositories/${id}/branches/`),
   getTags: (id: string) => get<RepositoryTag[]>(`/repositories/${id}/tags/`),
-  /** 删除仓库标签：需输入完整 tag 名称二次确认（仅项目管理员） */
+  /** 有仓库维护权限的用户输入完整 Tag 名称确认删除。 */
   deleteTag: (id: string, tagName: string) =>
     post<{ tag_name: string; remote_deleted: boolean }>(`/repositories/${id}/delete-tag/`, {
       tag_name: tagName,

@@ -4,6 +4,7 @@
 import re
 from pathlib import PurePosixPath, PureWindowsPath
 
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.package.models import (
@@ -313,6 +314,17 @@ class PackageConfigSerializer(serializers.ModelSerializer):
         if not IsProjectPackageAdmin()._check(value.project, user):
             raise serializers.ValidationError("只有项目管理员或软件管理员才能维护打包配置")
         return value
+
+    @transaction.atomic
+    def save(self, **kwargs) -> PackageConfig:
+        """新增或改绑配置时，在删除仓库所使用的组件锁内保存引用。"""
+        component = self.validated_data.get("project_component")
+        if component is not None:
+            locked = ProjectComponent.objects.select_for_update(no_key=True).filter(pk=component.pk).first()
+            if locked is None:
+                raise serializers.ValidationError({"project_component": "项目组件已删除，请重新选择"})
+            kwargs["project_component"] = self.validate_project_component(locked)
+        return super().save(**kwargs)
 
     def validate_build_path(self, value: str) -> str:
         return validate_safe_rel_path(value, "build_path")

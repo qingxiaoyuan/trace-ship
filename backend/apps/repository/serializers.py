@@ -93,6 +93,11 @@ class RepositorySerializer(serializers.ModelSerializer):
     used_by_projects = serializers.SerializerMethodField()
     credential_loans = serializers.SerializerMethodField()
     created_by_name = serializers.CharField(source="created_by.nickname", read_only=True, default="")
+    can_test_connection = serializers.BooleanField(read_only=True)
+    can_sync_branches = serializers.BooleanField(read_only=True)
+    can_sync_commits = serializers.BooleanField(read_only=True)
+    can_manage = serializers.BooleanField(read_only=True)
+    can_delete = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Repository
@@ -104,7 +109,8 @@ class RepositorySerializer(serializers.ModelSerializer):
             "repo_type", "vendor", "name", "url", "clone_url", "external_identity",
             "default_branch", "version_rule", "credential", "credential_id", "credential_mode",
             "credential_mode_display", "credential_name", "credential_owner_name",
-            "health_status", "last_sync_at", "created_by", "created_by_name",
+            "health_status", "last_sync_at", "created_by", "created_by_name", "can_test_connection", "can_delete",
+            "can_sync_branches", "can_sync_commits", "can_manage",
             "created_at", "updated_at",
             "project_count",
             "used_by_projects",
@@ -134,7 +140,8 @@ class RepositorySerializer(serializers.ModelSerializer):
 
         request = self.context.get("request")
         if request and getattr(request, "user", None) and request.user.is_authenticated:
-            validated_data.setdefault("created_by", request.user)
+            validated_data["created_by"] = request.user
+            validated_data["creator_recorded"] = True
         project = validated_data.pop("project", None)
         if project is not None and not validated_data.get("version_rule"):
             # 项目上下文登记时从项目复制一次版本规则，此后仓库独立维护

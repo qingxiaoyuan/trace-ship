@@ -1165,65 +1165,70 @@ class ReleaseService:
                 raise serializers.ValidationError({"source_rc": "只有正式版可选择来源 RC"})
             git_hash = cls.resolve_branch_commit(repository, branch, publisher, project, provider, source_commit)
 
-        # 同一发布人反复创建同版本空草稿时清理旧草稿，避免临时草稿堆积。
-        ReleaseRecord.objects.filter(
-            project=project,
-            repository=repository,
-            version=version,
-            status="draft",
-            publisher=publisher,
-        ).filter(cls.empty_draft_filter()).delete()
+        # 远端校验完成后再锁仓库。替换空草稿、写入新草稿和发布日志一起提交。
+        with transaction.atomic():
+            if not Repository.objects.select_for_update(no_key=True).filter(pk=repository.pk).exists():
+                raise serializers.ValidationError({"repository": "仓库已删除，请重新选择"})
+            cls.validate_source_context(project, repository)
+            # 同一发布人反复创建同版本空草稿时清理旧草稿，避免临时草稿堆积。
+            ReleaseRecord.objects.filter(
+                project=project,
+                repository=repository,
+                version=version,
+                status="draft",
+                publisher=publisher,
+            ).filter(cls.empty_draft_filter()).delete()
 
-        if package_config_ids is not None:
-            # 宽容过滤：只保留属于该仓库且启用了自动打包的配置，非法/不存在/停用的 id 忽略
-            from apps.package.models import PackageConfig
+            if package_config_ids is not None:
+                # 宽容过滤：只保留属于该仓库且启用了自动打包的配置，非法/不存在/停用的 id 忽略
+                from apps.package.models import PackageConfig
 
-            valid_package_config_ids = [
-                str(config_id)
-                for config_id in PackageConfig.objects.filter(
-                    project_component__project=project,
-                    project_component__repository=repository,
-                    auto_package_on_release=True,
-                    id__in=[str(x) for x in package_config_ids],
-                ).values_list("id", flat=True)
-            ]
-        else:
-            valid_package_config_ids = None
+                valid_package_config_ids = [
+                    str(config_id)
+                    for config_id in PackageConfig.objects.filter(
+                        project_component__project=project,
+                        project_component__repository=repository,
+                        auto_package_on_release=True,
+                        id__in=[str(x) for x in package_config_ids],
+                    ).values_list("id", flat=True)
+                ]
+            else:
+                valid_package_config_ids = None
 
-        release = ReleaseRecord.objects.create(
-            project=project,
-            repository=repository,
-            version=version,
-            tag_name=tag_name,
-            redmine_url=redmine_url or "",
-            review_context=review_context,
-            review_context_is_requirement=review_context_is_requirement,
-            review_document_paths=review_document_paths or [],
-            source_rc=source,
-            source_rc_version=source.version if source else "",
-            source_rc_tag=source.tag_name if source else "",
-            source_rc_git_hash=source.git_hash if source else "",
-            branch=branch,
-            git_hash=git_hash,
-            release_type=release_type,
-            status="draft",
-            publisher=publisher,
-            related_changes=related_changes or [],
-            updates=updates or [],
-            has_config_changes=has_config_changes,
-            config_change_doc=config_change_doc or "",
-            impact_other=impact_other,
-            impact_desc=impact_desc or "",
-            self_test_passed=self_test_passed,
-            retest_passed=retest_passed,
-            package_config_ids=valid_package_config_ids,
-        )
-        OperationLogService.log_release(
-            user=publisher,
-            release=release,
-            action="create",
-        )
-        return release
+            release = ReleaseRecord.objects.create(
+                project=project,
+                repository=repository,
+                version=version,
+                tag_name=tag_name,
+                redmine_url=redmine_url or "",
+                review_context=review_context,
+                review_context_is_requirement=review_context_is_requirement,
+                review_document_paths=review_document_paths or [],
+                source_rc=source,
+                source_rc_version=source.version if source else "",
+                source_rc_tag=source.tag_name if source else "",
+                source_rc_git_hash=source.git_hash if source else "",
+                branch=branch,
+                git_hash=git_hash,
+                release_type=release_type,
+                status="draft",
+                publisher=publisher,
+                related_changes=related_changes or [],
+                updates=updates or [],
+                has_config_changes=has_config_changes,
+                config_change_doc=config_change_doc or "",
+                impact_other=impact_other,
+                impact_desc=impact_desc or "",
+                self_test_passed=self_test_passed,
+                retest_passed=retest_passed,
+                package_config_ids=valid_package_config_ids,
+            )
+            OperationLogService.log_release(
+                user=publisher,
+                release=release,
+                action="create",
+            )
+            return release
 
     @classmethod
     @transaction.atomic

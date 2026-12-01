@@ -6,9 +6,11 @@ import json
 import os
 import secrets
 import sys
+import time
 import uuid
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from backend import git_value
 
@@ -50,12 +52,26 @@ def main() -> None:
     from apps.release.models import ReleaseRecord
     from apps.release.services import ReleaseDocGenerator, ReleaseService
     from apps.repository.models import Repository, RepositoryBranch
+    from apps.repository.serializers import RepositorySerializer
     from apps.workflow.models import WorkflowDefinition
     from utils.provider.base import CommitInfo, TagInfo
 
     # 随机握手标识保证入口不会误用某个既有业务服务。
     global urlpatterns
+    # 独立仓库的 GitLab 读取仅访问本次回环服务；慢响应覆盖真实读取超时。
+    slow_token = secrets.token_urlsafe(24)
+
+    def gitlab_user(request):
+        if request.headers.get("PRIVATE-TOKEN") == slow_token:
+            time.sleep(12)
+        return JsonResponse({"username": "smoke_developer"})
+
     urlpatterns = [
+        path("api/v4/user", gitlab_user),
+        path("api/v4/projects/smoke/owned/repository/commits", lambda request: JsonResponse([{
+            "id": "d" * 40, "author_name": "冒烟开发者", "message": "同步录入人的独立仓库",
+            "committed_date": "2026-11-30T00:00:00Z",
+        }], safe=False)),
         path(
             "__browser_smoke__/" + os.environ["SMOKE_RUN_ID"],
             lambda request: JsonResponse({"run": os.environ["SMOKE_RUN_ID"]}),
@@ -352,6 +368,36 @@ def main() -> None:
     }
     settings_admin = User.objects.create_superuser(username="smoke_settings", password=password, nickname="冒烟配置管理员")
     manifest["settings"] = {"username": settings_admin.username}
+    developer = User.objects.create_user(username="smoke_developer", password=password, nickname="冒烟开发者")
+    ProjectMember.objects.create(project=project, user=developer, role="developer")
+
+    def register_owned_repo(path, name, token):
+        credential = Credential.objects.create(name=name, owner=developer, cred_type="gitlab_token")
+        credential.set_data({"token": token})
+        credential.save()
+        owned = RepositorySerializer(data={
+            "repo_type": "git", "vendor": "gitlab", "name": name, "credential": str(credential.pk),
+            "url": f"http://127.0.0.1:{args.port}/smoke/{path}.git",
+        }, context={"request": SimpleNamespace(user=developer)})
+        owned.is_valid(raise_exception=True)
+        return str(owned.save().pk)
+
+    manifest["repository_owner"] = {
+        "username": developer.username,
+        "repository_id": register_owned_repo("owned", "本人独立仓库", secrets.token_urlsafe(24)),
+        "slow_repository_id": register_owned_repo("slow", "连接超时仓库", slow_token),
+    }
+    readonly = Project.objects.create(code="SMOKE-READ", name="本人仅任维保的项目")
+    ProjectMember.objects.create(project=readonly, user=developer, role="maintainer")
+    # 0006 迁移的旧定义仍保留原项目，之后补齐的定义只关联仓库。
+    WorkflowDefinition.objects.filter(
+        repository_id=manifest["repository_owner"]["repository_id"], release_type="rc",
+    ).update(project=readonly, name="历史 RC 审批")
+    readonly_repo_id = register_owned_repo("readonly", "维保关联仓库", secrets.token_urlsafe(24))
+    ProjectComponent.objects.create(project=readonly, repository_id=readonly_repo_id,
+                                    component_code="readonly", display_name="维保组件")
+    RepositoryBranch.objects.create(repository_id=readonly_repo_id, name="只读分支", is_default=True)
+    manifest["repository_owner"]["readonly_repository_id"] = readonly_repo_id
     from browser_workflow_sample import create_workflow_status_samples
 
     status_owner = User.objects.create_user(username="smoke_workflow", password=password, nickname="冒烟审批状态用户")

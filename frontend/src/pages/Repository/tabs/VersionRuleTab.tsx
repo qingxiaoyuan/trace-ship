@@ -72,9 +72,10 @@ export function VersionRuleTab({ repo }: VersionRuleTabProps) {
   return (
     <Form
       form={form}
+      disabled={!repo.can_manage}
       layout="vertical"
       initialValues={initialValues}
-      onFinish={(values) => mutation.mutate(values)}
+      onFinish={(values) => { if (repo.can_manage) mutation.mutate(values); }}
       className="max-w-3xl"
     >
       <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
@@ -123,11 +124,11 @@ export function VersionRuleTab({ repo }: VersionRuleTabProps) {
         只要符合上述规则即参与版本递增；仓库未配置时使用系统默认版本规则，不依赖任何项目。
       </div>
 
-      <div className="mt-6 flex justify-end">
+      {repo.can_manage && <div className="mt-6 flex justify-end">
         <Button type="primary" htmlType="submit" loading={mutation.isPending}>
           保存规则
         </Button>
-      </div>
+      </div>}
     </Form>
   );
 }

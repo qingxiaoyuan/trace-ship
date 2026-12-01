@@ -3,6 +3,9 @@
 
 提供超管、功能权限、项目角色等多维度权限控制。
 """
+from functools import cached_property
+
+from django.db.models import F, Q
 from rest_framework import permissions
 from rest_framework.request import Request
 
@@ -132,11 +135,14 @@ class ProjectRolePermission(permissions.BasePermission):
         from apps.project.models import ProjectMember
 
         member = ProjectMember.objects.filter(project=project, user=user).first()
-        if member and member.role == "software_admin":
-            return "software_admin"
-        if str(getattr(project, "leader_id", "")) == str(user.id):
-            return "manager"
-        return member.role if member else None
+        return ProjectRolePermission.membership_role(member.role if member else None, project.leader_id, user.pk)
+
+    @staticmethod
+    def membership_role(role, leader_id, user_id) -> str | None:
+        """软件管理员优先，其次是项目负责人，再使用成员角色。"""
+        if role == "software_admin":
+            return role
+        return "manager" if str(leader_id) == str(user_id) else role
 
     def _check(self, project, user) -> bool:
         """在项目可见的前提下按有效角色校验。"""
@@ -265,25 +271,138 @@ class IsNotOnlyProjectMaintainer(IsNotProjectMaintainer):
         return super().has_permission(request, view) and not has_only_maintainer_projects(request.user)
 
 
-class IsRepositoryWorkflowEditor(permissions.BasePermission):
-    """仓库创建者可编辑该仓库的审批流程；超管放行。"""
+class RepositoryAccess:
+    """单次授权读取的仓库与项目角色。锁内重新授权时新建实例。"""
 
-    message = "只有仓库创建者可以编辑审批流程"
+    def __init__(self, user):
+        self.user = user
+        self._roles_by_repository = {}
 
-    def has_permission(self, request, view) -> bool:
-        return bool(request.user and request.user.is_authenticated)
+    @cached_property
+    def project_roles(self):
+        from apps.project.models import ProjectMember
 
-    def has_object_permission(self, request, view, obj) -> bool:
-        if request.user.is_superuser:
+        return {
+            project_id: ProjectRolePermission.membership_role(role, leader_id, self.user.pk)
+            for project_id, role, leader_id in ProjectMember.objects.filter(user=self.user).values_list(
+                "project_id", "role", "project__leader_id",
+            )
+        }
+
+    @cached_property
+    def only_maintainer(self):
+        return bool(self.project_roles) and all(role == "maintainer" for role in self.project_roles.values())
+
+    @cached_property
+    def manages_catalog(self):
+        return self.user.is_superuser or self.user.user_roles.filter(role__permissions__code="repository.manage").exists()
+
+    def linked_roles(self, repo):
+        """分别保留启用组件和全部组件上的有效角色，兼容原有目录维护权限。"""
+        if repo.pk not in self._roles_by_repository:
+            components = getattr(repo, "_access_components", None)
+            if components is None:
+                components = repo.project_components.values_list("project_id", "is_active")
+            else:
+                components = ((item.project_id, item.is_active) for item in components)
+            active, all_roles = set(), set()
+            for project_id, enabled in components:
+                role = self.project_roles.get(project_id)
+                if role is not None:
+                    all_roles.add(role)
+                    if enabled:
+                        active.add(role)
+            self._roles_by_repository[repo.pk] = active, all_roles
+        return self._roles_by_repository[repo.pk]
+
+    def writable(self, repo, fallback_project_id=None):
+        if self.only_maintainer:
+            return False
+        active = self.linked_roles(repo)[0] if repo is not None else set()
+        if active:
+            return bool(active - {"maintainer"})
+        return self.project_roles.get(fallback_project_id) != "maintainer"
+
+    def can_sync_branches(self, repo):
+        return self.user.is_superuser or self.writable(repo) and (
+            repo.was_registered_by(self.user) or bool(self.linked_roles(repo)[0] & {"developer", "manager", "software_admin"})
+        )
+
+    def can_sync_commits(self, repo):
+        return self.can_sync_branches(repo) and (
+            self.user.is_superuser or self.project_roles.get(repo.sync_project_id()) != "maintainer"
+        )
+
+    def can_manage(self, repo):
+        return self.user.is_superuser or self.writable(repo) and (
+            repo.was_registered_by(self.user) or self.manages_catalog or bool(self.linked_roles(repo)[1] & {"manager", "software_admin"})
+        )
+
+    def can_delete(self, repo):
+        if not self.can_manage(repo):
+            return False
+        if self.user.is_superuser or "maintainer" not in self.project_roles.values():
             return True
-        repository = getattr(obj, "repository", None)
-        if repository and repository.created_by_id:
-            return str(repository.created_by_id) == str(request.user.id)
-        # 未绑定仓库的存量流程仍按项目管理员处理
-        project = getattr(obj, "project", None)
-        if project:
-            return IsProjectManager()._check(project, request.user)
-        return False
+        from apps.project.services import effective_maintainer_memberships
+        from apps.workflow.models import WorkflowInstance
+
+        history = WorkflowInstance.objects.filter(
+            definition__repository=repo, biz_type="release", source_biz_id=F("biz_id"),
+        ).exclude(source_biz_id="")
+        return not effective_maintainer_memberships(self.user).filter(
+            Q(project_id__in=repo.project_components.values("project_id"))
+            | Q(project_id__in=repo.commits.values("project_id"))
+            | Q(project_id__in=history.values("source_project_id"))
+            | Q(project_id__in=repo.credential_usage_logs.values("project_id"))
+            | Q(project_id__in=repo.credential_loans.values("allowed_projects"))
+        ).exists()
+
+    def can_edit_definition(self, definition):
+        """迁移的定义可能同时保存仓库和原项目，逐条沿用实际编辑规则。"""
+        if self.user.is_superuser:
+            return True
+        repo = definition.repository
+        if not self.writable(repo, definition.project_id):
+            return False
+        if repo is not None and repo.created_by_id is not None:
+            return repo.created_by_id == self.user.pk
+        return self.project_roles.get(definition.project_id) in {"manager", "software_admin"}
+
+
+class RepositoryWritePermission(permissions.BasePermission):
+    """仓库写入口与详情使用同一组能力判断。"""
+
+    actions = {
+        "test": RepositoryAccess.can_sync_branches, "sync_branches": RepositoryAccess.can_sync_branches,
+        "sync_commits": RepositoryAccess.can_sync_commits, "update": RepositoryAccess.can_manage,
+        "partial_update": RepositoryAccess.can_manage, "delete_tag": RepositoryAccess.can_manage,
+        "destroy": RepositoryAccess.can_delete,
+    }
+
+    def has_permission(self, request, view):
+        if view.action != "create":
+            return bool(request.user and request.user.is_authenticated)
+        if not IsNotOnlyProjectMaintainer().has_permission(request, view):
+            return False
+        if RepositoryAccess(request.user).manages_catalog:
+            return True
+        from apps.project.models import Project
+
+        project_id = request.data.get("project")
+        if not project_id:
+            self.message = "从仓库目录独立登记仓库需要“管理仓库”权限"
+            return False
+        return IsProjectManager()._check(Project.objects.filter(pk=project_id).first(), request.user)
+
+    def has_object_permission(self, request, view, obj):
+        return self.actions[view.action](RepositoryAccess(request.user), obj)
+
+
+class IsRepositoryWorkflowEditor(permissions.BasePermission):
+    message = "只有具备当前流程编辑权限的用户可以编辑审批节点"
+
+    def has_object_permission(self, request, view, obj):
+        return view.repository_access.can_edit_definition(obj)
 
 
 class IsProjectPackageAdmin(ProjectRolePermission):

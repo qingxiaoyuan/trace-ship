@@ -6,6 +6,7 @@
 """
 from typing import Any
 
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.credential.models import Credential, CredentialUsageLog, RepositoryCredentialLoan
@@ -159,6 +160,16 @@ class RepositoryCredentialLoanSerializer(serializers.ModelSerializer):
             "id", "lender", "lender_name", "is_active", "revoked_at",
             "created_at", "updated_at",
         ]
+
+    @transaction.atomic
+    def save(self, **kwargs):
+        """创建或改绑借用与物理删除按同一仓库锁串行。"""
+        from apps.repository.models import Repository
+
+        repository = self.validated_data.get("repository")
+        if repository is not None and not Repository.objects.select_for_update(no_key=True).filter(pk=repository.pk).exists():
+            raise serializers.ValidationError({"repository": "仓库已删除，请重新选择"})
+        return super().save(**kwargs)
 
     def get_allowed_project_names(self, obj) -> list[str]:
         return [project.name for project in obj.allowed_projects.all()]

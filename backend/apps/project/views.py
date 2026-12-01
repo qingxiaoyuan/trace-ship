@@ -207,9 +207,9 @@ class ProjectViewSet(StandardModelViewSet):
             统一成功响应
         """
         instance = self.get_object()
-        from apps.release.oa_submission import locked_archive_parent
+        from apps.release.oa_submission import locked_archive_project
 
-        with locked_archive_parent(instance):
+        with locked_archive_project(instance):
             self.perform_destroy(instance)
         return success_response(None, "删除成功")
 

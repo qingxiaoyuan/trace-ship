@@ -27,7 +27,7 @@ const prefixBadge: Record<string, string> = {
 };
 
 /** 最近提交 Tab */
-export function CommitsTab({ repoId }: { repoId: string }) {
+export function CommitsTab({ repoId, canSync }: { repoId: string; canSync: boolean }) {
   const [branch, setBranch] = useState<string | undefined>(undefined);
 
   const { data: branches } = useQuery({
@@ -73,7 +73,7 @@ export function CommitsTab({ repoId }: { repoId: string }) {
           <div className="py-6 text-center text-[13px] text-slate-400">加载中…</div>
         ) : commits.length === 0 ? (
           <div className="py-6 text-center text-[13px] text-slate-400">
-            暂无提交记录，请先同步提交
+            {canSync ? '暂无提交记录，请先同步提交' : '暂无提交记录'}
           </div>
         ) : (
           commits.map((c) => {

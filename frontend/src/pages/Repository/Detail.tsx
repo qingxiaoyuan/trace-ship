@@ -6,6 +6,7 @@ import { ChevronRight, GitBranch, Pencil, RefreshCw, Trash2 } from 'lucide-react
 import { TsCard } from '@/components/TsCard';
 import { PermissionAlert } from '@/components/PermissionAlert';
 import { RepositoryModal } from './modals/RepositoryModal';
+import type { NormalizedError } from '@/api/request';
 import { repositoryApi } from '@/api/repository';
 import { useAppMessage } from '@/hooks/useAppMessage';
 import { usePageMetaStore } from '@/stores/pageMetaStore';
@@ -59,7 +60,7 @@ export default function RepositoryDetail() {
   const [modalOpen, setModalOpen] = useState(false);
   const setEntityTitle = usePageMetaStore((state) => state.setEntityTitle);
 
-  const { data: repo, isLoading, error } = useQuery({
+  const { data: repo, isLoading, isFetching, error, refetch } = useQuery<Repository, NormalizedError>({
     queryKey: ['repository', id],
     queryFn: () => repositoryApi.getRepository(id || ''),
     enabled: !!id,
@@ -139,6 +140,9 @@ export default function RepositoryDetail() {
     return (
       <div className="space-y-5 ts-fade-in-up">
         <PermissionAlert error={error} className="rounded-xl" />
+        {!error.isPermissionDenied && (!error.status || error.status >= 500) && (
+          <Button loading={isFetching} onClick={() => void refetch()}>刷新状态</Button>
+        )}
       </div>
     );
   }
@@ -154,6 +158,8 @@ export default function RepositoryDetail() {
     );
   }
 
+  const canSyncCommits = !maintainer && !!repo.can_sync_commits;
+  const canManage = !maintainer && !!repo.can_manage;
   const badge = repoTypeBadge(repo);
   const health = healthDisplay(repo.health_status);
 
@@ -206,7 +212,7 @@ export default function RepositoryDetail() {
             </div>
           </div>
           {!maintainer && <div className="flex flex-wrap items-center gap-2">
-            <button
+            {canSyncCommits && <button
               type="button"
               onClick={() => syncMutation.mutate()}
               disabled={syncMutation.isPending}
@@ -214,23 +220,23 @@ export default function RepositoryDetail() {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} strokeWidth={1.5} />
               立即同步
-            </button>
-            <button
+            </button>}
+            {canManage && <button
               type="button"
               onClick={() => setModalOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-white px-3 py-2 text-[13px] font-medium text-slate-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
             >
               <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
               编辑
-            </button>
-            <button
+            </button>}
+            {repo.can_delete && <button
               type="button"
               onClick={handleDelete}
               className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-2 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-50"
             >
               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
               删除
-            </button>
+            </button>}
           </div>}
         </div>
       </div>
@@ -257,21 +263,21 @@ export default function RepositoryDetail() {
           })}
         </div>
         <div className="p-5">
-          {activeTab === 'commits' && <CommitsTab repoId={repo.id} />}
-          {activeTab === 'branches' && <BranchesTab repoId={repo.id} repoType={repo.repo_type} />}
-          {activeTab === 'tags' && <TagsTab repoId={repo.id} repoType={repo.repo_type} />}
+          {activeTab === 'commits' && <CommitsTab repoId={repo.id} canSync={canSyncCommits} />}
+          {activeTab === 'branches' && <BranchesTab repoId={repo.id} repoType={repo.repo_type} canSync={!maintainer && !!repo.can_sync_branches} />}
+          {activeTab === 'tags' && <TagsTab key={repo.id} repoId={repo.id} repoType={repo.repo_type} canDelete={canManage} />}
           {activeTab === 'releases' && <ReleaseTab repositoryId={repo.id} />}
           {activeTab === 'svn' && <SvnArtifactsTab repoId={repo.id} />}
-          {activeTab === 'credential' && <CredentialTab repo={repo} />}
-          {activeTab === 'version-rule' && <VersionRuleTab repo={repo} />}
-          {(activeTab === 'workflows' || visitedWorkflowRepoId === id) && (
+          {activeTab === 'credential' && !maintainer && <CredentialTab key={repo.id} repo={repo} />}
+          {activeTab === 'version-rule' && !maintainer && <VersionRuleTab repo={repo} />}
+          {!maintainer && (activeTab === 'workflows' || visitedWorkflowRepoId === id) && (
             <div hidden={activeTab !== 'workflows'}><WorkflowTab repository={repo} active={activeTab === 'workflows'} /></div>
           )}
         </div>
       </TsCard>
 
       <RepositoryModal
-        open={!maintainer && modalOpen}
+        open={canManage && modalOpen}
         repo={repo}
         onCancel={() => setModalOpen(false)}
         onOk={handleSave}

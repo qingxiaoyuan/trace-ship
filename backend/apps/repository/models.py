@@ -102,6 +102,7 @@ class Repository(models.Model):
         related_name="created_repositories",
         verbose_name="仓库创建者",
     )
+    creator_recorded = models.BooleanField(default=False, db_default=False, editable=False, verbose_name="已记录实际录入人")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -123,6 +124,13 @@ class Repository(models.Model):
     def __str__(self) -> str:
         """返回仓库名称"""
         return self.name
+
+    def sync_project_id(self) -> uuid.UUID | None:
+        """提交同步使用首个启用组件的项目，未关联时为空。"""
+        return self.project_components.filter(is_active=True).values_list("project_id", flat=True).first()
+
+    def was_registered_by(self, user) -> bool:
+        return self.creator_recorded and self.created_by_id == user.pk
 
     def save(self, *args, **kwargs):
         """新登记仓库未显式指定版本规则时写入系统默认规则。"""

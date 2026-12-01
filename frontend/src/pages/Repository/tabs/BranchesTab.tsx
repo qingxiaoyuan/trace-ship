@@ -7,11 +7,12 @@ import { getAvatarColor } from '@/utils/avatar';
 
 interface BranchesTabProps {
   repoId: string;
+  canSync: boolean;
   repoType: 'git' | 'svn';
 }
 
 /** 分支 Tab：展示分支列表及最后提交人/时间，支持同步分支 */
-export function BranchesTab({ repoId, repoType }: BranchesTabProps) {
+export function BranchesTab({ repoId, repoType, canSync }: BranchesTabProps) {
   const queryClient = useQueryClient();
   const { message } = App.useApp();
 
@@ -44,7 +45,7 @@ export function BranchesTab({ repoId, repoType }: BranchesTabProps) {
         <div className="text-[12px] text-slate-400">
           共 {branches.length} 个分支
         </div>
-        <button
+        {canSync && <button
           type="button"
           onClick={() => syncMutation.mutate()}
           disabled={syncMutation.isPending}
@@ -55,14 +56,14 @@ export function BranchesTab({ repoId, repoType }: BranchesTabProps) {
             strokeWidth={1.5}
           />
           同步分支
-        </button>
+        </button>}
       </div>
       <div className="divide-y divide-indigo-50/50 rounded-lg border border-indigo-100 max-md:divide-y-0 max-md:space-y-3 max-md:border-0">
         {isLoading ? (
           <div className="px-4 py-6 text-center text-[13px] text-slate-400">加载中…</div>
         ) : branches.length === 0 ? (
           <div className="px-4 py-6 text-center text-[13px] text-slate-400">
-            暂无分支数据，请点击右上角「同步分支」按钮同步
+            {canSync ? '暂无分支数据，请点击「同步分支」' : '暂无分支数据'}
           </div>
         ) : (
           branches.map((b) => {
