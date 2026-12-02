@@ -119,6 +119,40 @@ it('选择分支后切换项目清空分支和版本，不能提交旧来源', a
   expect(await screen.findByText('请选择分支')).toBeTruthy();
 });
 
+it('Tag 获得焦点后不插入迟到的推荐值，失焦时只回填未经编辑的字段', async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const suggested = 'VA.1.0.0';
+  request.defaults.adapter = async config => {
+    let data: unknown = { results: [], total: 0 };
+    if (config.url === '/projects/') data = { results: [{ id: 'p', name: '项目一' }] };
+    if (config.url?.includes('/components/')) data = [{ repository: 'r', is_active: true, repository_detail: { name: '仓库一' } }];
+    if (config.url?.endsWith('/branches/')) data = [{ name: 'main' }];
+    if (config.url?.endsWith('/formal-branch-preview/')) data = { commits: [], merge_requests: [], parsed_updates: [] };
+    if (config.url?.includes('next-version')) {
+      await pending;
+      data = { next_tag_name: suggested, all_types: { formal: { next_tag_name: suggested } } };
+    }
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { code: 0, data } };
+  };
+  render(<App><QueryClientProvider client={new QueryClient()}><MemoryRouter><ReleaseCreate /></MemoryRouter></QueryClientProvider></App>);
+  for (const [label, option] of [['项目', '项目一'], ['目标仓库', '仓库一'], ['分支', 'main']]) {
+    fireEvent.mouseDown(screen.getByLabelText(label));
+    fireEvent.click(await screen.findByText(option, { selector: '.ant-select-item-option-content' }));
+  }
+  const tag = screen.getByLabelText<HTMLInputElement>('Tag 名');
+  fireEvent.focus(tag);
+  finish();
+  await screen.findByText('下一个 ' + suggested);
+  expect(tag.value).toBe('');
+  fireEvent.blur(tag);
+  expect(tag.value).toBe(suggested);
+  fireEvent.focus(tag);
+  fireEvent.change(tag, { target: { value: '' } });
+  fireEvent.blur(tag);
+  expect(tag.value).toBe('');
+});
+
 it('正式版提交所选分支，创建期间锁定来源，避免旧响应覆盖', async () => {
   let finish: (() => void) | undefined;
   request.defaults.adapter = async (config) => {

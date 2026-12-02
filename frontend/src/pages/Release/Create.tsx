@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Form, Select, Checkbox, Input } from 'antd';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -249,18 +249,17 @@ export default function ReleaseCreate() {
     }
   }, [projectIdFromQuery, form]);
 
-  // tag_name 自动回填
+  // 从获得焦点起保留用户的输入位置，未编辑就离开时再补上推荐值。
+  const tagFocusedRef = useRef(false);
   const tagNameDirtyRef = useRef(false);
-  useEffect(() => {
-    const suggested = nextVersionData?.next_tag_name;
-    if (suggested && sourceReady && !tagNameDirtyRef.current) {
-      form.setFieldsValue({ tag_name: suggested });
+  const suggestedTag = nextVersionData?.next_tag_name;
+  const fillSuggestedTag = useCallback(() => {
+    if (suggestedTag && sourceReady && !tagFocusedRef.current && !tagNameDirtyRef.current) {
+      form.setFieldValue('tag_name', suggestedTag);
     }
-  }, [nextVersionData?.next_tag_name, form, sourceReady, watchProject, watchRepository, watchReleaseType, watchBranch]);
-
-  useEffect(() => {
-    tagNameDirtyRef.current = false;
-  }, [watchRepository, watchBranch, watchReleaseType]);
+  }, [form, sourceReady, suggestedTag]);
+  // 推荐值与输入框在同一轮渲染中更新，避免获得焦点后才写入上次排队的值。
+  useLayoutEffect(fillSuggestedTag, [fillSuggestedTag, watchProject, watchRepository, watchReleaseType, watchBranch]);
 
   const createMutation = useMutation({
     mutationFn: (values: Record<string, unknown>) =>
@@ -486,7 +485,10 @@ export default function ReleaseCreate() {
             <Form.Item name="branch" label="分支" rules={[{ required: true, message: '请选择分支' }]}>
               <SelectField
                 icon={<GitBranch className="h-4 w-4 text-slate-400" style={{ strokeWidth: 1.5 }} />}
-                onChange={() => { form.setFieldValue('source_commit', undefined); }}
+                onChange={() => {
+                  tagNameDirtyRef.current = false;
+                  form.setFieldValue('source_commit', undefined);
+                }}
                 placeholder="选择分支"
                 loading={branchesLoading}
                 options={branchOptions}
@@ -539,6 +541,8 @@ export default function ReleaseCreate() {
             <Form.Item name="tag_name" label="Tag 名" className="mb-0" getValueProps={(value) => ({ value: value ?? '' })}>
               <input
                 placeholder="留空自动生成"
+                onFocus={() => { tagFocusedRef.current = true; }}
+                onBlur={() => { tagFocusedRef.current = false; fillSuggestedTag(); }}
                 onChange={() => { tagNameDirtyRef.current = true; }}
                 className="input-field w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-mono text-[13px] text-slate-700 placeholder-slate-400 outline-none"
               />

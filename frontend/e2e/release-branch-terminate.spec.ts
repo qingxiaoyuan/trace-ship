@@ -22,13 +22,31 @@ async function openReleaseForm(page: Page) {
 }
 
 test('Beta 空审批链直接发布后在我发起的显示结果并可打开本次发布', async ({ page }) => {
+  let deliverSuggestion!: () => void;
+  const ready = new Promise<void>(resolve => { deliverSuggestion = resolve; });
+  await page.route('**/next-version/?release_type=beta', async route => {
+    await ready;
+    await route.continue();
+  });
   await openReleaseForm(page);
   await page.getByRole('button', { name: /^Beta/ }).click();
   await page.getByLabel('分支', { exact: true }).click();
   await page.locator('.ant-select-item-option-content').filter({ hasText: /^main$/ }).click();
-  await page.waitForLoadState('networkidle');
-  await page.getByLabel('Tag 名', { exact: true }).fill('V.5.2.51-beta');
+  const tag = page.getByLabel('Tag 名', { exact: true });
+  const manualTag = 'V.5.2.51-beta';
+  // 固定真实接口的返回顺序：用户已准备在空框输入，推荐值此时才到。
+  await tag.focus();
+  await expect(tag).toHaveValue('');
+  const suggestion = page.waitForResponse(r => r.url().includes('/next-version/?release_type=beta'));
+  deliverSuggestion();
+  const suggestedTag = (await (await suggestion).json()).data.next_tag_name;
+  await expect(page.getByText('下一个 ' + suggestedTag, { exact: true })).toBeVisible();
+  await page.keyboard.insertText(manualTag);
+  const creation = page.waitForResponse(r => new URL(r.url()).pathname === '/api/releases/' && r.request().method() === 'POST');
   await page.getByRole('button', { name: '创建发布', exact: true }).click();
+  const created = await creation;
+  expect(created.request().postDataJSON().tag_name).toBe(manualTag);
+  expect((await created.json()).data.tag_name).toBe(manualTag);
   const response = page.waitForResponse(r => r.url().endsWith('/submit-audit/'));
   await page.getByRole('button', { name: '提交审批', exact: true }).click();
   const result = (await (await response).json()).data;
@@ -39,6 +57,7 @@ test('Beta 空审批链直接发布后在我发起的显示结果并可打开本
   await expect(notice.getByRole('link')).toHaveAttribute('href', `/releases/${result.id}`);
   await notice.getByRole('link').click();
   await expect(page.getByRole('heading', { name: /5\.2\.51/ })).toBeVisible();
+  await expect(page.getByRole('definition').filter({ hasText: manualTag })).toHaveText(manualTag);
   await expect(page.getByText('已发布', { exact: true }).first()).toBeVisible();
 });
 
