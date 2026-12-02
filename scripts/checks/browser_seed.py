@@ -415,6 +415,21 @@ def main() -> None:
                                     component_code="readonly", display_name="维保组件")
     RepositoryBranch.objects.create(repository_id=readonly_repo_id, name="只读分支", is_default=True)
     manifest["repository_owner"]["readonly_repository_id"] = readonly_repo_id
+    # 兼任账号所维护仓库的历史说明，包含同刻发布与旧格式的区间边界。
+    history_start = timezone.now() - timedelta(days=1)
+    for number, (minute, document) in enumerate([
+        (0, "## 变更说明\n起始版"),
+        (1, "## 变更说明\n修正协议[^1]\n\n## 参考\n[^1]: 协议版本说明"),
+        (1, "| 项目 | 内容 |\n|---|---|\n| 变更内容 | 修正队列[^1]，[工单][a] |\n\n## 参考\n> [a]:\n>   https://example.invalid/a\n\n[^1]: 队列版本说明"),
+        (2, "| 项目 | 内容 |\n|---|---|\n| 备注 |\n| 更新内容 | 修复客户端\n**修复登录** |\n| 变更内容 | 第一行\n升级必须执行步骤二\n| 发布人 | 甲 |"),
+        (3, "\n  | 更新内容 |     config=setting |\n| 变更说明 | - 重启服务 |"),
+    ], start=1):
+        ReleaseRecord.objects.create(project=readonly, repository_id=readonly_repo_id, publisher=developer,
+                                     version=f"B{number}", tag_name=f"B{number}", release_type="beta", status="released",
+                                     released_at=history_start + timedelta(minutes=minute), release_doc=document)
+    # 原项目已移除与该仓库的关联，维保仍可查询当时保存的版本。
+    ReleaseRecord.objects.create(project=readonly, repository=repository, publisher=developer, version="B-legacy",
+                                 tag_name="B-legacy", release_type="beta", status="released", released_at=history_start)
     from browser_workflow_sample import create_workflow_status_samples
 
     status_owner = User.objects.create_user(username="smoke_workflow", password=password, nickname="冒烟审批状态用户")

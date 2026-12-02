@@ -1,4 +1,4 @@
-import { Archive, Bell, ClipboardCheck, FileSearch, FolderGit2, Hammer, KeyRound, ListChecks, MonitorSmartphone, PackageCheck, Rocket, Settings } from 'lucide-react';
+import { Archive, Bell, ClipboardCheck, FileSearch, FolderGit2, Hammer, KeyRound, ListChecks, MonitorSmartphone, PackageCheck, Rocket, Search, Settings } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 export interface GuideStep {
@@ -15,12 +15,12 @@ export interface GuideTask {
   icon: LucideIcon;
   role: string;
   before: string;
-  entry: string;
+  entry?: string;
   references: string[];
   steps: GuideStep[];
 }
 
-// 图例取自隔离测试环境的真实业务页面，橙框标出本步对照位置。
+// 图例取自隔离测试环境的真实业务页面。
 export const tasks: GuideTask[] = [
   {
     id: 'release', title: '发起正式发布', icon: Rocket, role: '发布申请人',
@@ -36,6 +36,15 @@ export const tasks: GuideTask[] = [
       { title: '找到已提交的申请', action: '在刚打开的「我发起的」中，按项目和版本找到本次申请。桌面点击对应行，手机点击申请卡片。', result: '申请上显示流程状态和当前节点。', image: 'release-list', hint: 'RC 或 Beta 若配置为空审批链，页面会提示已直接发布，可点击「查看发布详情」核对结果。' },
       { title: '跟踪当前审批节点', action: '点击申请行，在详情的「审批流程」中查看当前节点。也可以从发布看板打开版本，在「发布流程 → 提交审批」查看正在等谁处理，以及谁已通过或驳回。', result: '流程图显示已完成和待处理的节点，以及对应处理人。', image: 'release-track' },
       { title: '确认发布结果', action: '审批完成后，从「发布看板」打开对应版本，核对发布状态和「发布代码」里的 Tag。', result: 'Tag 推送成功后显示「已发布」。图中为一条已完成的示例记录。', image: 'release-done' },
+    ],
+  },
+  {
+    id: 'search', title: '搜索与筛选', icon: Search, role: '已登录用户',
+    before: '知道版本号时可以直接在全局搜索中输入。要按发布说明正文、成员部门或配置名称查找，请使用对应页面的搜索栏。下方「详细说明」按页面列出可搜字段。',
+    references: ['search-project', 'search-release', 'search-build', 'search-admin'],
+    steps: [
+      { title: '从全局搜索打开记录', action: '电脑点击顶栏搜索或按 Ctrl+K（Mac 用 ⌘K），手机从菜单打开搜索。输入功能名、项目名、仓库名或地址、版本号或 Tag。查打包任务还可输入任务名、配置名或完整任务 ID。', result: '结果按功能、项目、仓库、发布单、审批单和打包任务分组。核对副标题后点击结果，或用上下键选择并按回车打开。Esc 关闭。', image: 'search-global' },
+      { title: '按版本查两次发布之间的变化', action: '维保人员打开「查询版本发布记录」，依次选择项目、仓库和版本类型。可输入版本号或 Tag 查找记录，也可选择起始版本及更晚发布的目标版本。', result: '窗口按发布时间逐版显示起始版本之后、直到目标版本的变更。点击「完整发布说明」可在新窗口核对原文。', image: 'search-history' },
     ],
   },
   {
@@ -90,7 +99,7 @@ export const tasks: GuideTask[] = [
   },
   {
     id: 'maintainer', title: '维保查版本与日志', icon: MonitorSmartphone, role: '维保人员',
-    before: '使用有目标项目维保权限的账号登录。下面用手机界面演示。', entry: '/dashboard', references: ['package'],
+    before: '使用有目标项目维保权限的账号登录。下面用手机界面演示。', entry: '/dashboard', references: ['search-release', 'package'],
     steps: [
       { title: '选定项目范围', action: '打开维保工作台的项目与软件选择器，选择范围后点击「应用筛选」。', result: '工作台显示所选范围的已发布版本。', image: 'read-filter' },
       { title: '找到版本说明', action: '在版本卡片上核对软件、版本号，点击「发布说明」。', result: '进入该版本的只读发布详情。', image: 'read-release' },
@@ -130,7 +139,7 @@ export const tasks: GuideTask[] = [
     steps: [
       { title: '找到目标账号', action: '在「系统管理 → 用户管理」按用户名或姓名搜索，核对账号状态和角色。', result: '能确定需要核查的账号及其当前角色。', image: 'admin-user' },
       { title: '核对角色配置', action: '在「角色管理」按角色名或编码搜索，打开可维护的角色核对已选权限。', result: '可以确认该角色可使用哪些功能模块。', image: 'admin-role' },
-      { title: '查找操作记录', action: '进入「操作日志」，用操作描述和时间缩小范围。', result: '列表显示符合条件的操作、时间与操作者。', image: 'admin-search' },
+      { title: '查找操作记录', action: '进入「操作日志」，选择业务模块，按列表中的操作时间和操作者定位记录。', result: '列表显示所选模块的操作记录。', image: 'admin-search' },
       { title: '核对失败原因', action: '在「全部结果」选择「失败」，打开目标日志查看详情。', result: '可以核对该次操作保存的结果和描述。', image: 'admin-result' },
     ],
   },

@@ -45,6 +45,21 @@ for (const width of [1440, 375]) {
         await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
       }
       const cardSteps = id === 'release' ? ['找到已提交的申请'] : id === 'commits' ? ['选择审查范围', '打开目标版本'] : [];
+      if (id === 'search') {
+        for (const [group, field] of [
+          ['项目、仓库、成员与凭证的搜索栏', '项目详情'],
+          ['维保版本、发布与审批的搜索栏', '查询版本发布记录'],
+          ['打包任务、配置与镜像的搜索栏', '打包镜像'],
+          ['用户、系统管理与使用反馈的搜索栏', '使用反馈'],
+        ]) {
+          await article.getByText(group, { exact: true }).click();
+          await expect(article.getByRole('heading', { name: field, exact: true })).toBeVisible();
+        }
+        for (const wording of ['在「项目负责人」框输入', '输入仓库名称筛选尚未关联的候选', '在「申请人」和「接收人」框输入', '在「SVN 凭证」框按凭证名称筛选',
+          '最多 100 条凭证', '最多 100 个角色']) {
+          await expect(article.getByText(wording, { exact: false })).toBeVisible();
+        }
+      }
       if (mobile) {
         for (const title of cardSteps) {
           const img = article.getByRole('button', { name: new RegExp(`配图：${title}$`) }).getByRole('img');
@@ -73,8 +88,11 @@ for (const width of [1440, 375]) {
         const box = await dialog.boundingBox();
         return box && [Math.round(box.x), Math.round(box.width), Math.round(box.y + box.height)];
       }).toEqual([0, width, height]);
-      const target = (await close.boundingBox())!;
-      expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(36);
+      // 容器已贴底时内部仍可能在入场缩放，读取实际可点击尺寸。
+      await expect.poll(async () => {
+        const target = await close.boundingBox();
+        return target ? Math.min(target.width, target.height) : 0;
+      }).toBeGreaterThanOrEqual(36);
     }
     await expect.poll(() => dialog.getByRole('region').getByRole('img').evaluate(el => (el as HTMLImageElement).currentSrc))
       .toBe(expectedPhoto);

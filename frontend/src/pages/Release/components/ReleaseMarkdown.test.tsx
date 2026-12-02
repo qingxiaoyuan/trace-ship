@@ -198,3 +198,146 @@ describe('发布说明 Markdown', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 });
+
+describe('维保区间的变更说明', () => {
+  it.each(['| 测试验证 |', '| 备注 | 无关 | 附加列 |'])('相邻字段列数不同仍保留完整的变更：%s', next => {
+    const content = ['| 字段 | 内容 |', '| --- | --- |', '| 变更内容 | **修复登录** |', next].join('\n');
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.querySelector('strong')?.textContent).toBe('修复登录');
+    expect(container.textContent).toBe('修复登录');
+  });
+
+  it.each(['## 测试验证\n其他正文', '[a]: https://example.invalid/ticket'])('省略行尾竖线的表格可以在空行后结束：%s', next => {
+    const content = '| 字段 | 内容\n| --- | ---\n| 变更内容 | 修复登录\n\n' + next;
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.textContent).toBe('修复登录');
+  });
+
+  it('同表有残缺字段时仅标记该字段，保留可确定的其他变更', () => {
+    const content = '| 字段 | 内容 |\n| --- | --- |\n| 更新内容 | 已完成 |\n| 变更说明 | 残缺首行\n无法确定的续行\n| 备注 | 无 |';
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.textContent).toContain('已完成');
+    expect(container.textContent).toContain('核对完整发布说明');
+    expect(container.textContent).not.toContain('残缺首行');
+  });
+
+  it('同表混有空列时仍完整恢复有闭合符的多行字段', () => {
+    const content = '| 项目 | 内容 |\n| --- | --- |\n| 备注 |\n| 变更内容 | 升级网关\n**重启服务** |\n| 验证 | 成功 | 额外列 |';
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.textContent).toContain('升级网关\n重启服务');
+    expect(container.querySelector('strong')?.textContent).toBe('重启服务');
+    expect(container.textContent).not.toContain('核对完整发布说明');
+  });
+
+  it('单行变更字段沿用引用块中分行书写的链接、标题和脚注', () => {
+    const content = buildMdTable([{ key: '变更内容', value: '[工单][a]，见注[^1]' }])
+      + '\n\n> [a]:\n>   https://example.invalid/ticket\n>   "登录故障"\n>\n> [^1]: 第一段\n>\n>     第二段';
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    const link = screen.getByRole('link', { name: '工单' });
+    expect(link.getAttribute('href')).toBe('https://example.invalid/ticket');
+    expect(link.getAttribute('title')).toBe('登录故障');
+    expect(container.querySelector('.footnotes li')?.textContent).toMatch(/第一段[\s\S]*第二段/);
+  });
+
+  it('首个字段缩进两格的无表头旧说明与详情一致', () => {
+    const content = '\n  | 更新内容 | 修复旧协议 |\n| 测试验证 | 已通过 |';
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.textContent).toBe('修复旧协议');
+  });
+
+  it('只有分隔线的变更章节明确提示缺失，有正文时保留分隔线', () => {
+    const { container, rerender } = render(<ReleaseMarkdown content={'## 变更说明\n\n---\n\n## 验证\n通过'} changesOnly />);
+    expect(container.textContent).toContain('未找到可汇总的变更内容');
+    rerender(<ReleaseMarkdown content={'## 变更说明\n\n升级服务\n\n---\n\n重启客户端'} changesOnly />);
+    expect(container.querySelector('hr')).not.toBeNull();
+    expect(container.textContent).toContain('重启客户端');
+  });
+
+  it('前置空行的无表头旧说明仍可读取，单行字段保留代码和列表语义', () => {
+    const content = '\n\n' + buildMdTable([
+      { key: '变更内容', value: '    config=setting' },
+      { key: '更新说明', value: '- 修复版本查询' },
+    ]).split('\n').slice(2).join('\n');
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.querySelector('pre code')?.textContent).toBe('config=setting\n');
+    expect(screen.getByRole('listitem').textContent).toBe('修复版本查询');
+  });
+
+  it('不把缺少闭合符、带续行的变更字段显示成只有首行的完整变更', () => {
+    const content = '| 项目 | 内容 |\n|---|---|\n| 变更内容 | 第一行\n升级必须执行步骤二\n| 发布人 | 甲 |';
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.textContent).toContain('核对完整发布说明');
+    expect(container.textContent).not.toContain('第一行');
+  });
+
+  it.each(['## 变更说明\n[工单][a]', buildMdTable([{ key: '变更内容', value: '[工单][a]' }])])('章节或字段的工单可引用其他章节里的定义', change => {
+    const content = change + '\n\n## 参考\n> [a]: https://example.invalid/a';
+    render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(screen.getByRole('link', { name: '工单' }).getAttribute('href')).toBe('https://example.invalid/a');
+  });
+
+  it('可识别普通 GFM 表格，同时保留缩进示例的代码边界', () => {
+    const { rerender } = render(<ReleaseMarkdown content={'字段 | 内容\n--- | ---\n更新内容 | 完整单行'} changesOnly />);
+    expect(screen.getByText('完整单行')).toBeTruthy();
+    rerender(<ReleaseMarkdown content={'\n    | 更新内容 | 代码示例 |'} changesOnly />);
+    expect(screen.getByText(/未找到可汇总的变更内容/)).toBeTruthy();
+  });
+
+  it('两版说明使用同一脚注编号时，注释、返回链接和读屏标签均指向本版', () => {
+    const { container } = render(<>{['第一版', '第二版'].map(version =>
+      <article key={version}><ReleaseMarkdown content={'## 变更说明\n正文[^1]\n\n[^1]: ' + version} changesOnly /></article>)}</>);
+    const ids = Array.from(container.querySelectorAll('[id]'), el => el.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const article of container.querySelectorAll('article')) {
+      const call = article.querySelector<HTMLAnchorElement>('sup a')!;
+      const note = document.getElementById(call.hash.slice(1))!;
+      expect(article.contains(note)).toBe(true);
+      expect(article.contains(document.getElementById(call.getAttribute('aria-describedby')!))).toBe(true);
+      const back = note.querySelector('a')!;
+      expect(document.getElementById(back.hash.slice(1))).toBe(call);
+    }
+  });
+
+  it('无表头的旧字段只展示完整变更', () => {
+    const { container } = render(<ReleaseMarkdown changesOnly content={'| 更新内容 | 第一行\n第二行 |\n| 测试验证 | 无关字段 |'} />);
+    expect(container.textContent).toBe('第一行\n第二行');
+  });
+
+  it('旧表格的显式换行保留在同一段内', () => {
+    const content = '| 字段 | 内容 |\n| --- | --- |\n| 更新说明 | 第一行<br>**第二行** |';
+    const { container } = render(<ReleaseMarkdown content={content} changesOnly />);
+    expect(container.querySelectorAll('p')).toHaveLength(1);
+    expect(container.querySelector('p > br + strong')?.textContent).toBe('第二行');
+  });
+
+  it('只显示变更字段，保留多行、表外引用、代码与长文本尾部', () => {
+    const tail = '新增操作说明'.repeat(90) + '最后一行';
+    const doc = buildMdTable([
+      { key: '变更内容', value: 'A 支持 A | B\nF 修复断线<br>**完成** [工单][ticket]\n\n`<br>`\n\n' + tail },
+      { key: '测试验证', value: '不能当作变更' },
+    ]);
+    const { container } = render(<ReleaseMarkdown changesOnly content={doc + '\n\n[ticket]: https://example.invalid/1'} />);
+    expect(container.textContent).toContain('A 支持 A | B\nF 修复断线');
+    expect(container.textContent).toContain(tail);
+    expect(container.querySelector('strong')?.textContent).toBe('完成');
+    expect(container.querySelector('code')?.textContent).toBe('<br>');
+    expect(container.querySelector('br')).not.toBeNull();
+    expect(screen.getByRole('link', { name: '工单' }).getAttribute('href')).toBe('https://example.invalid/1');
+    expect(container.textContent).not.toContain('不能当作变更');
+  });
+
+  it('识别旧标题区间，保留小标题，过滤危险链接，忽略相邻章节和代码块中的伪标题', () => {
+    const content = '~~~md\n## 更新说明\n示例\n~~~\n\n## 更新说明\n### 修复\n- [详情](javascript:alert%281%29)\n\n## 测试\n其他正文';
+    const { container } = render(<ReleaseMarkdown changesOnly content={content} />);
+    expect(screen.getByRole('heading', { name: '修复' })).toBeTruthy();
+    expect(screen.getByRole('listitem').textContent).toBe('详情');
+    expect(container.querySelector('a')?.getAttribute('href') || '').not.toMatch(/^javascript:/i);
+    expect(container.textContent).not.toMatch(/示例|其他正文/);
+  });
+
+  it('没有可识别的变更时提示查阅原文', () => {
+    const { container } = render(<ReleaseMarkdown changesOnly content={'~~~md\n## 变更内容\n示例\n~~~'} />);
+    expect(container.textContent).toContain('未找到可汇总的变更内容');
+    expect(container.textContent).not.toContain('示例');
+  });
+});

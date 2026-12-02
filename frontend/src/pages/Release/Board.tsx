@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, ChevronRight, ExternalLink, GitBranch, Loader, Plus, XCircle } from 'lucide-react';
 import dayjs from 'dayjs';
 import { releaseApi } from '@/api/release';
+import { VersionHistoryButton } from './components/VersionHistoryButton';
 import { useDashboardContext } from '@/hooks/useDashboardContext';
 import { getAvatarColor } from '@/utils/avatar';
 import { boardColumns, releaseTypeText, releaseTypeBadge } from './constants';
@@ -285,7 +286,8 @@ export function ReleaseList() {
 
 /** 发布看板页：看板 / 列表 视图切换 + 新建发布 */
 export function ReleaseBoardPage() {
-  const maintainer = useDashboardContext()?.layout_mode === 'maintainer';
+  const context = useDashboardContext();
+  const maintainer = context?.layout_mode === 'maintainer';
   const navigate = useNavigate();
   const [view, setView] = useState<'board' | 'list'>('board');
 
@@ -296,7 +298,8 @@ export function ReleaseBoardPage() {
           <h1 className="text-[26px] font-semibold tracking-tight text-slate-900">发布看板</h1>
           <p className="mt-1 text-[13px] text-slate-500">跟踪发布全生命周期：审批 → 发布</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {(maintainer || context?.has_maintainer_projects) && <VersionHistoryButton />}
           <div className="flex items-center gap-1 rounded-lg border border-indigo-100 bg-indigo-50/40 p-0.5">
             {([
               { key: 'board', label: '看板' },

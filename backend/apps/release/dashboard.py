@@ -101,8 +101,9 @@ class MaintainerDashboardService:
         since = now - timedelta(days=30)
         samples = tasks.filter(created_at__gte=since, created_at__lte=now, status__in=("success", "failure", "canceled"))
         counts = samples.aggregate(total=Count("id"), success=Count("id", filter=Q(status="success")))
-        release_counts = {(row["project_id"], row["repository_id"]): row["count"] for row in releases.order_by()
-                          .values("project_id", "repository_id").annotate(count=Count("id"))}
+        history = list(releases.order_by("repository__name", "repository_id")
+                       .values("project_id", "repository_id", "repository__name").annotate(count=Count("id")))
+        release_counts = {(row["project_id"], row["repository_id"]): row["count"] for row in history}
         names = {}
         software = {project.id: [] for project in projects}
         for component in ProjectComponent.objects.filter(project_id__in=project_ids).select_related("repository").order_by("sort_order", "created_at", "id"):
@@ -111,7 +112,15 @@ class MaintainerDashboardService:
                 continue
             names[key] = component.display_name or component.repository.name
             software[component.project_id].append({"id": str(component.repository_id), "name": names[key],
+                                                   "repository_name": component.repository.name,
                                                    "release_count": release_counts.get(key, 0)})
+
+        # 仅存发布历史的仓库仍可对比版本，首页范围树与软件数只统计现存组件。
+        historical_repositories = {project.id: [] for project in projects}
+        for row in history:
+            key = (row["project_id"], row["repository_id"])
+            if key not in names:
+                historical_repositories[row["project_id"]].append({"id": str(row["repository_id"]), "name": row["repository__name"]})
 
         def task_data(task: PackageTask) -> dict[str, Any]:
             return {"id": str(task.id), "name": task.name, "project": str(task.project_id),
@@ -131,6 +140,7 @@ class MaintainerDashboardService:
                       "package_total": counts["total"], "package_success": counts["success"],
                       "package_success_rate": round(counts["success"] / counts["total"] * 100, 1) if counts["total"] else None},
             "projects": [{"id": str(project.id), "name": project.name, "software": software[project.id],
+                          "historical_repositories": historical_repositories[project.id],
                           "release_count": sum(value for (project_id, _), value in release_counts.items() if project_id == project.id)}
                          for project in projects],
             "software_count": len(names),

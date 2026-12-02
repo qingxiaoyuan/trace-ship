@@ -26,7 +26,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.project.models import Project, ProjectComponent
-from apps.project.services import has_only_maintainer_projects, visible_project_ids
+from apps.project.services import effective_maintainer_memberships, has_only_maintainer_projects, visible_project_ids
 from apps.release.dashboard import weekly_release_report
 from apps.release.exporters import ReleaseDocExporter
 from apps.release.models import ReleaseRecord, ReleaseReviewIssue
@@ -43,6 +43,7 @@ from apps.release.services import (
     ReleaseTagExistsError,
     ReleaseValidator,
 )
+from apps.release.version_history import HistoryRange, HistoryScope
 from apps.repository.models import Repository
 from utils.permissions import (
     IsFromDownloadNetwork,
@@ -174,8 +175,10 @@ class ReleaseViewSet(StandardModelViewSet):
     @action(detail=False, methods=["get"], url_path="dashboard/context")
     def dashboard_context(self, request: Request) -> Response:
         """工作台和导航共用的只读上下文，按完整可见范围判断布局。"""
+        only_maintainer = has_only_maintainer_projects(request.user)
         return success_response({
-            "layout_mode": "maintainer" if has_only_maintainer_projects(request.user) else "general",
+            "layout_mode": "maintainer" if only_maintainer else "general",
+            "has_maintainer_projects": only_maintainer or effective_maintainer_memberships(request.user).exists(),
             "visible_project_count": visible_project_ids(request.user).count(),
         })
 
@@ -199,6 +202,20 @@ class ReleaseViewSet(StandardModelViewSet):
         from apps.release.dashboard import MaintainerDashboardService
 
         return success_response(MaintainerDashboardService.summary(request.user))
+
+    @action(detail=False, methods=["get"], url_path="version-history")
+    def version_history(self, request: Request) -> Response:
+        """返回当前范围的轻量版本索引，供查询记录与选择区间。"""
+        scope = HistoryScope(data=request.query_params)
+        scope.is_valid(raise_exception=True)
+        return success_response(list(scope.records(request.user)))
+
+    @action(detail=False, methods=["get"], url_path="version-history/changes")
+    def version_history_changes(self, request: Request) -> Response:
+        """分页读取区间内已保存的原文，保留手工编辑及表外引用。"""
+        interval = HistoryRange(data=request.query_params)
+        interval.is_valid(raise_exception=True)
+        return self.get_paginated_response(self.paginate_queryset(interval.documents(request.user)))
 
     def get_serializer_class(self):
         """
