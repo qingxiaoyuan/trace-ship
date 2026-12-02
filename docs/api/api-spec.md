@@ -1318,11 +1318,13 @@
 {
   "code": 0,
   "message": "success",
-  "data": { "layout_mode": "maintainer", "visible_project_count": 25 }
+  "data": { "layout_mode": "maintainer", "visible_project_count": 25, "has_maintainer_projects": true }
 }
 ```
 
 完整可见项目集合非空且所有有效项目角色均为维保时，`layout_mode=maintainer`；兼任、无项目、超管、负责人或软件管理员使用 `general`。非超管的数量仅含显式成员项目。前端首次加载、重新进入首页及成员变更后重新获取，窗口重新激活及一分钟轮询用于同步其他会话的变动；加载完成前不呈现业务写入口，首次加载失败显示重试状态，后台刷新失败保留页面与表单草稿并提示重试。
+
+`has_maintainer_projects` 表示至少在一个可见项目中有效角色为维保，发布看板据此向兼任用户提供只读历史查询入口。
 
 该接口不改变下列通用工作台统计口径。第三方问题反馈单当前未接入，本期不提供其列表、计数或处理接口。
 
@@ -1330,7 +1332,7 @@
 
 登录后按完整可见项目集合返回只读首页摘要，不接受 `project`、`search`、类型或页码改变总览范围：
 
-- `projects`：项目 `id/name/release_count` 和该项目 `software` 数组（仓库 `id`、项目内软件 `name`、已发布 `release_count`），不受分页限制。
+- `projects`：项目 `id/name/release_count` 和该项目现存组件的 `software` 数组（仓库 `id/repository_name`、项目内软件 `name`、已发布 `release_count`）。`historical_repositories` 单独列出仅保有发布历史的原项目仓库，含 `id/name`，供版本查询弹窗选择。
 - `software_count`：可见范围内项目→软件引用数，共享仓库按项目分别计数。
 - `stats`：`days=30`、服务端 `since/until`、`released_count`（窗口内实际发布时间，缺失时间排除）、`failed_task_count`（所属项目全部现存失败记录，不限时间）。
 - `stats.package_total/package_success/package_success_rate`：窗口内创建且当前为 success/failure/canceled 的任务，包含他人触发，成功率保留一位小数，分母包含取消任务；无样本时计数 0、成功率为 `null`。
@@ -1397,6 +1399,14 @@
   }
 }
 ```
+
+#### 维保版本查询与区间对比
+
+两个只读接口均须登录，且必填 `project`、`repository` 和 `release_type`（`formal`、`rc`、`beta`）。每次请求按当前可见项目及原发布所属仓库、类型筛选已发布记录。
+
+- **GET** `/api/releases/version-history/` 返回完整候选索引。每项含 `id`、`version`、`tag_name`、`released_at` 和 `releases_at_time`。有发布时间时，最后一项为范围内该时刻的发布数。记录按实际发布时间倒序，同刻用 ID 稳定展示。缺失发布时间的记录排在末尾，仅供查阅。
+- **GET** `/api/releases/version-history/changes/` 另传起始发布 ID `start` 和目标发布 ID `end`。响应为标准分页，逐条含索引字段及已保存的 `release_doc`。按发布先后返回起始之后至目标为止的所有版本。客户端从每篇保存的说明中展示变更字段或变更章节，保留完整说明入口。
+- 端点必须有唯一的发布时间。同一版本、逆序、端点缺少时间或与其他版本同刻发布均返回 400。两端之间同刻发布的记录全部纳入汇总并标记先后未知。端点不在当前可见范围、仓库、类型或已发布集合内返回 404。
 
 ---
 

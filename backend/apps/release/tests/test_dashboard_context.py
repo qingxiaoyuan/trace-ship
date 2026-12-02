@@ -29,7 +29,7 @@ def test_maintainer_context_uses_all_visible_projects(user):
     response = client.get("/api/releases/dashboard/context/", {"page_size": 1})
 
     assert response.status_code == 200
-    assert response.data["data"] == {"layout_mode": "maintainer", "visible_project_count": 25}
+    assert response.data["data"] == {"layout_mode": "maintainer", "visible_project_count": 25, "has_maintainer_projects": True}
 
 
 @pytest.mark.parametrize("role,leader,superuser", [
@@ -48,7 +48,7 @@ def test_effective_roles_keep_general_dashboard(user, role, leader, superuser):
     client = APIClient()
     client.force_authenticate(user)
     assert client.get("/api/releases/dashboard/context/").data["data"] == {
-        "layout_mode": "general", "visible_project_count": 2,
+        "layout_mode": "general", "visible_project_count": 2, "has_maintainer_projects": not superuser,
     }
 
 
@@ -59,15 +59,16 @@ def test_context_refreshes_after_membership_changes(user):
     url = "/api/releases/dashboard/context/"
     # 负责人身份本身不能扩大显式成员可见范围。
     Project.objects.create(code="LEADER-ONLY", name="未加入的项目", leader=user)
-    assert client.get(url).data["data"] == {"layout_mode": "general", "visible_project_count": 0}
+    empty = {"layout_mode": "general", "visible_project_count": 0, "has_maintainer_projects": False}
+    assert client.get(url).data["data"] == empty
     project = Project.objects.create(code="JOINED", name="加入的项目")
     member = ProjectMember.objects.create(project=project, user=user, role="maintainer")
     assert client.get(url).data["data"]["layout_mode"] == "maintainer"
     member.role = "developer"
     member.save()
-    assert client.get(url).data["data"]["layout_mode"] == "general"
+    assert client.get(url).data["data"] == {**empty, "visible_project_count": 1}
     member.delete()
-    assert client.get(url).data["data"] == {"layout_mode": "general", "visible_project_count": 0}
+    assert client.get(url).data["data"] == empty
 
 
 def test_context_requires_authentication():

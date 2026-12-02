@@ -784,6 +784,15 @@ a[href],
     touch-action: manipulation;
   }
 
+  .touch-pagination :is(.ant-pagination-item, .ant-pagination-prev, .ant-pagination-next, .ant-pagination-jump-prev, .ant-pagination-jump-next) {
+    min-width: 36px !important;
+    height: 36px !important;
+    line-height: 34px !important;
+  }
+  .touch-pagination :is(.ant-pagination-item a, .ant-pagination-item-link) {
+    min-height: 36px;
+  }
+
   /* Modal 底部弹出：贴底全宽，顶部圆角。
      注意：不要给 .ant-modal 加自定义 animation（会顶掉 rc-motion 关闭动画导致无法关闭），
      也不要改 .ant-modal-wrap 的 display（AntD 关闭时靠 display:none 隐藏 wrap，

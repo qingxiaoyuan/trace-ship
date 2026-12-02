@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import { ArrowRight, Box, CalendarDays, ChevronRight, FileText, Hammer, MessageSquareText, Rocket, Search, TriangleAlert } from 'lucide-react';
 import { dashboardApi, type MaintainerPackageTask } from '@/api/dashboard';
 import { releaseApi } from '@/api/release';
+import { VersionHistoryButton } from '@/pages/Release/components/VersionHistoryButton';
 import { useAuthStore } from '@/stores/authStore';
 import { usePageScroll } from '@/hooks/usePageScroll';
 import type { ReleaseType } from '@/types';
@@ -136,7 +137,10 @@ export function MaintainerDashboard({ projectCount }: { projectCount: number }) 
       <section aria-labelledby="maintainer-releases-title" className="mnt-release-panel">
         <div className="mnt-panel-heading">
           <div><div className="mnt-title-row"><h2 id="maintainer-releases-title"><span className="mnt-pc-only">发布版本</span><span className="mnt-phone-only">{filtered ? '发布版本' : '最近发布'}</span></h2>{data && !isError && <span className="mnt-count">{data.total}<span className="mnt-phone-only"> 个版本</span></span>}</div><p>查看各项目已发布的软件与更新内容</p></div>
-          <Link className="mnt-text-link mnt-pc-only" to="/releases">发布记录 <ArrowRight size={14} aria-hidden /></Link>
+          <div className="flex flex-wrap items-center gap-3 max-md:mt-2">
+            <VersionHistoryButton />
+            <Link className="mnt-text-link mnt-pc-only" to="/releases">发布记录 <ArrowRight size={14} aria-hidden /></Link>
+          </div>
         </div>
 
         <div className="mnt-filters">
@@ -174,7 +178,7 @@ export function MaintainerDashboard({ projectCount }: { projectCount: number }) 
                 <div className="mnt-release-action"><span className="mnt-phone-only">问题单待接入</span><span className={`mnt-release-package mnt-pc-only ${release.package_summary?.status || 'none'}`}><Hammer size={13} aria-hidden />{packageText[release.package_summary?.status || 'none']}</span><Link className="mnt-text-link" aria-label={`查看 ${release.version} 的发布说明`} onClick={rememberScroll} state={{ maintainerFrom: from }} to={`/releases/${release.id}`}><FileText size={15} aria-hidden />发布说明<ArrowRight className="mnt-pc-only" size={13} aria-hidden /></Link></div>
               </li>)}
             </ul>
-            <div className="mnt-pagination"><span>共 {data.total} 个版本</span><Pagination current={page} pageSize={6} total={data.total} showSizeChanger={false} size="small" responsive onChange={(next) => { const nextParams = new URLSearchParams(params); nextParams.set('page', String(next)); setParams(nextParams); scrollTo(0); }} /><small>6条 / 页</small></div>
+            <div className="mnt-pagination"><span>共 {data.total} 个版本</span><Pagination className="touch-pagination" current={page} pageSize={6} total={data.total} showSizeChanger={false} size="small" responsive onChange={(next) => { const nextParams = new URLSearchParams(params); nextParams.set('page', String(next)); setParams(nextParams); scrollTo(0); }} /><small>6条 / 页</small></div>
           </>}
       </section>
 

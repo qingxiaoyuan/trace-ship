@@ -3,6 +3,7 @@ import type { DashboardOverview } from '@/types';
 
 export interface DashboardContext {
   layout_mode: 'general' | 'maintainer';
+  has_maintainer_projects?: boolean;
   visible_project_count: number;
 }
 
@@ -10,7 +11,8 @@ export interface MaintainerProjectScope {
   id: string;
   name: string;
   release_count: number;
-  software: Array<{ id: string; name: string; release_count: number }>;
+  software: Array<{ id: string; name: string; repository_name?: string; release_count: number }>;
+  historical_repositories?: Array<{ id: string; name: string }>;
 }
 
 export interface MaintainerPackageTask {

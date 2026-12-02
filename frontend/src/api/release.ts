@@ -3,6 +3,7 @@ import type {
   PaginatedData,
   RcCandidate,
   Release,
+  ReleaseType,
   FormalChangesPreviewData,
   ChangesPreview,
   ReleaseCommit,
@@ -37,7 +38,20 @@ interface BranchCommitPage {
   results: { hash: string; message: string; committed_at: string | null }[];
 }
 
+export type HistoryRecord = Pick<Release, 'id' | 'version' | 'tag_name' | 'released_at'> & { releases_at_time: number };
+export interface HistoryScope {
+  project: string;
+  repository: string;
+  release_type: ReleaseType;
+}
+
 export const releaseApi = {
+  getVersionHistory: (scope: HistoryScope, signal?: AbortSignal) =>
+    get<HistoryRecord[]>('/releases/version-history/', { params: scope, signal }),
+  getVersionChanges: (scope: HistoryScope, start: string, end: string, page: number, signal?: AbortSignal) =>
+    get<PaginatedData<HistoryRecord & { release_doc: string }>>('/releases/version-history/changes/', {
+      params: { ...scope, start, end, page, page_size: 8 }, signal,
+    }),
   getBranchCommits: (source: BranchSource, page: number, snapshot?: string) =>
     get<BranchCommitPage>('/releases/branch-commits/', { params: { ...source, page, snapshot } }),
   previewFormalBranch: (source: BranchSource, tagName?: string, sourceCommit?: string) =>

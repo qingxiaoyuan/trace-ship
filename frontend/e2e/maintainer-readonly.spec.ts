@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 interface Fixture {
   username: string;
+  repository_owner: { username: string };
   password: string;
   reading: {
     project_id: string; project_name: string; repository_id: string; software_name: string; release_ids: string[];
@@ -53,14 +54,18 @@ async function scrollReadingPage(page: Page, top: number | 'bottom') {
   }, top);
 }
 
-async function login(page: Page) {
+async function signIn(page: Page, username: string) {
   await page.goto('/login');
   await page.getByRole('button', { name: '本地账号', exact: true }).click();
-  await page.getByPlaceholder('请输入本地账号').fill(fixture.username);
+  await page.getByPlaceholder('请输入本地账号').fill(username);
   await page.getByPlaceholder('请输入密码', { exact: true }).fill(fixture.password);
   await page.getByRole('button', { name: '登 录', exact: true }).click();
   await expect(page).not.toHaveURL(/\/login/);
   await page.waitForLoadState('networkidle');
+}
+
+async function login(page: Page) {
+  await signIn(page, fixture.username);
   await page.goto('/dashboard');
   await expect(page.locator('.mnt-release-list')).toBeVisible();
   await page.waitForLoadState('networkidle');
@@ -286,3 +291,140 @@ test('375px 维保组合查询、临时范围、完整说明与返回状态保�
   expect(pageErrors).toEqual([]);
   expect(serverErrors).toEqual([]);
 });
+
+async function openVersionHistory(page: Page) {
+  await page.getByRole('button', { name: '查询版本发布记录' }).click();
+  const dialog = page.getByRole('dialog', { name: '查询版本发布记录' });
+  const choose = async (label: string, text: string) => {
+    const input = dialog.getByRole('combobox', { name: label, exact: true });
+    await input.click();
+    const list = await input.getAttribute('aria-controls');
+    const dropdown = page.locator('.ant-select-dropdown').filter({ has: page.locator(`[id="${list}"]`) });
+    if (label !== '版本类型') await input.fill(text);
+    await dropdown.locator('.ant-select-item-option').filter({ hasText: text }).first().click({ timeout: 6000 });
+  };
+  return { dialog, choose };
+}
+
+async function nextMobilePage(region: Locator) {
+  const pager = region.locator('.ant-pagination');
+  await expect(pager).toBeVisible();
+  const targets = pager.locator('li:not(.ant-pagination-disabled)').filter({ visible: true });
+  const sizes = await targets.evaluateAll(elements => elements.map(el => {
+    const { width, height } = el.getBoundingClientRect();
+    return Math.min(width, height);
+  }));
+  expect(Math.min(...sizes)).toBeGreaterThanOrEqual(36);
+  await pager.locator('.ant-pagination-next button').click();
+  await expect(pager.locator('.ant-pagination-item-active')).toHaveText('2');
+}
+
+for (const width of [1440, 375]) {
+  test(`兼任维保在发布看板核对同刻版本和历史正文 ${width}px`, async ({ page }) => {
+    const height = width === 375 ? 812 : 1000;
+    await page.setViewportSize({ width, height });
+    await signIn(page, fixture.repository_owner.username);
+    await page.goto('/releases');
+    const { dialog, choose } = await openVersionHistory(page);
+    await choose('项目', '本人仅任维保的项目');
+    await choose('仓库', '维保组件');
+    await choose('版本类型', 'Beta');
+    await expect(dialog.getByText(/相同发布时间的版本无法用作起点或终点/)).toBeVisible();
+    const start = dialog.getByRole('combobox', { name: '起始版本' });
+    await start.click();
+    const options = page.locator('.ant-select-dropdown:visible .ant-select-item-option');
+    await expect(options).toHaveCount(2);
+    await expect(options).toHaveText(['B4', 'B1']);
+    await start.press('Escape');
+    await choose('起始版本', 'B1');
+    await choose('目标版本', 'B5');
+    const changes = dialog.getByRole('region', { name: '区间变更汇总' });
+    await expect(changes.getByRole('article')).toHaveCount(4);
+    const tied = changes.getByRole('article').filter({ hasText: '同一时刻发布，先后未记录' });
+    await expect(tied).toHaveCount(2);
+    for (const article of await tied.all()) {
+      const call = article.locator('sup a');
+      await call.click();
+      await expect.poll(() => article.evaluate(el => el.contains(document.getElementById(decodeURIComponent(location.hash.slice(1)))))).toBe(true);
+      await article.locator('.footnotes li a').last().click();
+      await expect.poll(() => call.evaluate(el => el.id === decodeURIComponent(location.hash.slice(1)))).toBe(true);
+    }
+    await expect(changes.getByRole('link', { name: '工单' })).toHaveAttribute('href', 'https://example.invalid/a');
+    await expect(changes.getByRole('article').filter({ hasText: 'B4' })).toContainText('修复客户端');
+    await expect(changes.locator('strong').filter({ hasText: '修复登录' })).toBeVisible();
+    await expect(changes.getByText('部分变更字段边界不完整，请核对完整发布说明。')).toBeVisible();
+    await expect(changes.locator('pre code')).toHaveText('config=setting\n');
+    await expect(changes.getByRole('listitem').filter({ hasText: '重启服务' })).toHaveCount(1);
+    const viewport = await actualViewport(page);
+    expect([viewport.width, viewport.height]).toEqual([width, height]);
+    expect(viewport.documentWidth).toBeLessThanOrEqual(width);
+    await dialog.screenshot({ path: path.join(reportDir, `history-mixed-${width}.png`), animations: 'disabled' });
+    await choose('仓库', '虚构交付仓库');
+    await choose('版本类型', 'Beta');
+    await expect(dialog.getByRole('link', { name: /B-legacy 的完整发布说明/ })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+    expect(serverErrors).toEqual([]);
+  });
+
+  test(`维保查询版本发布记录与区间变更 ${width}px`, async ({ page }) => {
+    const height = width === 375 ? 812 : 1000;
+    await page.setViewportSize({ width, height });
+    await login(page);
+    await page.keyboard.press('Control+k');
+    const globalSearch = page.getByPlaceholder('搜索功能、项目、仓库、发布…');
+    await globalSearch.fill('VA.39.1.2');
+    const command = page.getByRole('dialog');
+    await expect(command.getByRole('button', { name: /VA.39.1.2/ }).first()).toBeVisible();
+    await command.screenshot({ path: path.join(reportDir, `search-global-${width}.png`), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    if (width === 1440) await page.goto('/releases');
+    const { dialog, choose } = await openVersionHistory(page);
+    await expect(dialog.getByRole('combobox', { name: '仓库', exact: true })).toBeDisabled();
+    await choose('项目', sample.project_name);
+    await choose('仓库', sample.software_name);
+    await choose('版本类型', '正式');
+    const historySearch = dialog.getByRole('textbox', { name: '搜索版本号或 Tag' });
+    if (width === 375) {
+      const records = dialog.getByRole('region', { name: '版本发布记录' });
+      await nextMobilePage(records);
+      await expect(records.getByRole('link', { name: /VA\.39\.1\.14 的完整发布说明/ })).toBeVisible();
+      await choose('起始版本', 'VA.39.1.14 ·');
+      await choose('目标版本', 'VA.39.1.2 ·');
+      const summary = dialog.getByRole('region', { name: '区间变更汇总' });
+      await nextMobilePage(summary);
+      await expect(summary.getByRole('article').last()).toContainText('VA.39.1.2');
+      await dialog.getByRole('button', { name: '返回发布记录' }).click();
+    }
+    await historySearch.fill('VA.39.1.12_smoke');
+    await expect(dialog.getByRole('heading', { name: '发布记录 · 1 个版本' })).toBeVisible();
+    await choose('起始版本', 'VA.39.1.4 ·');
+    await choose('目标版本', 'VA.39.1.2 ·');
+    const changes = dialog.getByRole('region', { name: '区间变更汇总' });
+    await expect(changes.getByRole('heading', { name: '变更汇总 · 2 个版本' })).toBeVisible();
+    const versions = changes.getByRole('article');
+    await expect(versions).toHaveCount(2);
+    await expect(versions.nth(0)).toContainText('VA.39.1.3');
+    await expect(versions.nth(1)).toContainText('VA.39.1.2');
+    for (const article of await versions.all()) {
+      await expect(article).toContainText('A 支持 A | B');
+      await expect(article).toContainText('F 修复终端故障');
+      await expect(article.locator('strong').filter({ hasText: '重要更新' })).toBeVisible();
+      await expect(article.getByRole('link', { name: '安全链接' })).toHaveAttribute('href', 'https://example.invalid/help');
+      await expect(article).not.toContainText('测试验证');
+      await expect(article).not.toContainText('表格外首段');
+    }
+    await dialog.locator('.ant-modal-body').evaluate(el => { el.scrollTop = 0; });
+    await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
+    expect((await actualViewport(page)).documentWidth).toBeLessThanOrEqual(width);
+    expect(await dialog.locator('.ant-modal-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await dialog.screenshot({ path: path.join(reportDir, `search-history-${width}.png`), animations: 'disabled' });
+    await dialog.getByRole('button', { name: '返回发布记录' }).click();
+    await expect(historySearch).toHaveValue('VA.39.1.12_smoke');
+    await choose('版本类型', 'RC');
+    await expect(dialog.getByRole('region', { name: '区间变更汇总' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: '关闭版本查询' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+    expect(serverErrors).toEqual([]);
+  });
+}
