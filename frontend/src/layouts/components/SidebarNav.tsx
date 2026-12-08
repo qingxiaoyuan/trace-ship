@@ -23,22 +23,27 @@ export function SidebarNav({ groups, currentPath, onNavigate, large = false }: S
               const Icon = item.icon;
               const active = isActivePath(currentPath, item.path);
 
+              const Element = item.newTab ? 'a' : 'button';
+              const navigation = item.newTab
+                ? { href: item.path, target: '_blank', rel: 'noopener noreferrer' }
+                : { type: 'button' as const, onClick: () => onNavigate(item.path) };
+
               return (
-                <button
-                  key={item.path}
-                  type="button"
+                <Element
+                  key={item.id}
+                  {...navigation}
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => onNavigate(item.path)}
                   className={[
                     'flex w-full items-center gap-2.5 rounded-lg border px-2.5 text-left font-medium transition-colors',
                     large ? 'py-2.5 text-[14px]' : 'py-1.5 text-[13px]',
                     active
                       ? 'nav-active'
-                      : 'border-transparent text-slate-500 hover:bg-indigo-50/60 hover:text-indigo-600',
+                      : 'border-transparent text-slate-500! hover:bg-indigo-50/60 hover:text-indigo-600!',
                   ].join(' ')}
                 >
                   <Icon className="h-[17px] w-[17px] shrink-0" strokeWidth={1.5} />
                   <span className="truncate">{item.name}</span>
+                  {item.newTab && <span className="sr-only">（新标签页）</span>}
                   {item.badge ? (
                     <span
                       className={[
@@ -51,7 +56,7 @@ export function SidebarNav({ groups, currentPath, onNavigate, large = false }: S
                       {item.badge}
                     </span>
                   ) : null}
-                </button>
+                </Element>
               );
             })}
           </div>

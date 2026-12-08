@@ -8,6 +8,7 @@ from rest_framework.routers import DefaultRouter
 
 from apps.system.views import (
     AccessTokenViewSet,
+    ExternalLinkViewSet,
     OperationLogViewSet,
     SystemConfigViewSet,
     ai_settings,
@@ -18,6 +19,7 @@ from apps.system.views import (
 
 router = DefaultRouter()
 router.register(r"configs", SystemConfigViewSet, basename="config")
+router.register(r"external-links", ExternalLinkViewSet, basename="external-link")
 router.register(r"logs", OperationLogViewSet, basename="log")
 router.register(r"access-tokens", AccessTokenViewSet, basename="access-token")
 

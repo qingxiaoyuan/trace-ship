@@ -15,6 +15,7 @@ import {
   Dashboard,
   Changelog,
   Feedback,
+  ExternalLinkPage,
   Guide,
   PackageImage,
   PackageTask,
@@ -76,6 +77,7 @@ const routes: AppRouteObject[] = [
   {
     element: <AuthGuard />,
     children: [
+      { path: '/external-links/:id', element: <PageLoader><ExternalLinkPage /></PageLoader> },
       {
         path: '/',
         element: <MainLayout />,

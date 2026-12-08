@@ -7,6 +7,7 @@
 """
 import re
 
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django_filters import FilterSet
@@ -18,15 +19,23 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from apps.system.models import AccessToken, OperationLog, SystemConfig
+from apps.system.models import AccessToken, ExternalLink, OperationLog, SystemConfig
 from apps.system.search import GlobalSearchService
 from apps.system.serializers import (
     AccessTokenSerializer,
     DownloadPolicySerializer,
+    ExternalLinkSerializer,
     OperationLogSerializer,
     SystemConfigSerializer,
 )
-from apps.system.services import DOWNLOAD_POLICY_KEYS, DownloadPolicyConfig, OperationLogService
+from apps.system.services import (
+    DOWNLOAD_POLICY_KEYS,
+    DownloadPolicyConfig,
+    ExternalLinkDisabled,
+    OperationLogService,
+    push_external_link,
+    visible_external_links,
+)
 from utils.download_access import can_manage_download_policy
 from utils.permissions import HasPermission, IsSuperUser
 from utils.response import error_response, success_response
@@ -48,6 +57,55 @@ def global_search(request: Request) -> Response:
 # 敏感配置键模式：与前端 isSensitiveKey 口径一致，公开读取接口强制排除，
 # 防止管理员误将密码/密钥类配置标记为公开后泄露给全部登录用户
 SENSITIVE_KEY_RE = re.compile(r"(password|passwd|token|secret|api_key|credential)", re.IGNORECASE)
+
+
+class ExternalLinkViewSet(StandardModelViewSet):
+    """设置页维护外链，打开入口逐次按接收人范围核验。"""
+
+    queryset = ExternalLink.objects.all()
+    serializer_class = ExternalLinkSerializer
+    pagination_class = None
+    lookup_value_regex = "[0-9a-fA-F-]{36}"
+
+    def get_permissions(self):
+        permissions = [IsAuthenticated()]
+        if self.action != "target":
+            permissions.append(HasPermission("system.config"))
+        if self.action == "push":
+            permissions.append(HasPermission("system.notification"))
+        return permissions
+
+    def get_queryset(self):
+        if self.action == "target":
+            return visible_external_links(self.request.user)
+        if self.action in {"update", "partial_update", "destroy"}:
+            return self.queryset.select_for_update()
+        return self.queryset.prefetch_related("roles")
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        return super().create(request, *args, **kwargs)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        return super().destroy(request, *args, **kwargs)
+
+    @action(detail=True, methods=["get"])
+    @method_decorator(never_cache)
+    def target(self, request: Request, pk=None) -> Response:
+        return success_response({"url": self.get_object().url})
+
+    @action(detail=True, methods=["post"])
+    def push(self, request: Request, pk=None) -> Response:
+        try:
+            count = push_external_link(pk)
+        except ExternalLinkDisabled as exc:
+            return error_response(40001, str(exc))
+        return success_response({"count": count})
 
 
 class SystemConfigViewSet(StandardModelViewSet):

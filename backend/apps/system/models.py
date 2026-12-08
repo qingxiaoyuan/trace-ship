@@ -45,6 +45,21 @@ class SystemConfig(models.Model):
         return self.key
 
 
+class ExternalLink(models.Model):
+    """可按系统角色授权的菜单外链。"""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=100, verbose_name="菜单名称")
+    url = models.CharField(max_length=2048, verbose_name="外链地址")
+    roles = models.ManyToManyField("account.Role", related_name="external_links", verbose_name="可见角色")
+    enabled = models.BooleanField(default=True, verbose_name="启用")
+
+    class Meta:
+        db_table = "sys_external_link"
+        ordering = ["name", "id"]
+        verbose_name = "菜单外链"
+
+
 class OperationLog(models.Model):
     """
     操作日志模型

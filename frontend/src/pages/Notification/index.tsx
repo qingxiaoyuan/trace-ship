@@ -40,6 +40,7 @@ const typeText: Record<Notification['notification_type'], string> = {
 
 /** 关联类型 → 可读标签 */
 const relatedTypeText: Record<string, string> = {
+  external_link: '菜单外链',
   workflow_task: '审批任务',
   workflow_instance: '审批实例',
   package_task: '打包任务',
@@ -301,6 +302,12 @@ export default function NotificationPage() {
 
             {/* 操作按钮 */}
             <div className="mt-6 flex items-center gap-2 border-t border-indigo-50 pt-5">
+              {n.related_type === 'external_link' && n.related_id && (
+                <a href={`/external-links/${encodeURIComponent(n.related_id)}`} target="_blank" rel="noopener noreferrer"
+                  className="btn-glow btn-glow-link inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2.5 text-[13px] font-medium">
+                  <ExternalLink className="h-3.5 w-3.5" />打开外链
+                </a>
+              )}
               {action && (
                 <button
                   onClick={() => navigate(action.to)}

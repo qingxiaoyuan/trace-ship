@@ -4,10 +4,15 @@
 包含系统参数和操作日志的序列化器。
 """
 
+import re
+from urllib.parse import urlsplit
+
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from rest_framework import serializers
 
 from apps.system.ai_config import AI_CONFIG_KEYS, AI_SETTINGS_WRITE_MESSAGE
-from apps.system.models import OPEN_API_SCOPES, AccessToken, OperationLog, SystemConfig
+from apps.system.models import OPEN_API_SCOPES, AccessToken, ExternalLink, OperationLog, SystemConfig
 from apps.system.services import DOWNLOAD_POLICY_KEYS
 from utils.download_access import parse_cidrs
 
@@ -35,6 +40,29 @@ class SystemConfigSerializer(serializers.ModelSerializer):
         if any(key in AI_CONFIG_KEYS for key in (attrs.get("key"), getattr(self.instance, "key", None))):
             raise serializers.ValidationError(AI_SETTINGS_WRITE_MESSAGE)
         return attrs
+
+
+class ExternalLinkSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExternalLink
+        fields = ("id", "name", "url", "roles", "enabled")
+        extra_kwargs = {"roles": {"allow_empty": False}}
+
+    def validate_url(self, value: str) -> str:
+        message = "请输入不含账号密码的完整 HTTP 或 HTTPS 地址"
+        try:
+            target = urlsplit(value)
+            if target.username is not None or "\\" in value or target.port == 0 or any(c.isspace() for c in value):
+                raise ValueError
+            # Django 默认只认可含域后缀的主机名和 localhost。内网单段名称用同一校验器核验其余部分。
+            validation_url = value
+            if re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", target.hostname or ""):
+                host, sep, port = target.netloc.partition(":")
+                validation_url = target._replace(netloc=f"{host}.internal{sep}{port}").geturl()
+            URLValidator(schemes=["http", "https"])(validation_url)
+        except (ValueError, ValidationError) as exc:
+            raise serializers.ValidationError(message) from exc
+        return value
 
 
 class DownloadPolicySerializer(serializers.Serializer):

@@ -471,6 +471,13 @@ class AuthViewSet(viewsets.GenericViewSet):
         if user.is_superuser or user.is_archive_admin:
             all_menus.append({"id": "oa_archives", "name": "归档管理员看板", "path": "/oa-archives", "modules": []})
 
+        from apps.system.services import visible_external_links
+
+        all_menus.extend(
+            {"id": f"external_link_{pk}", "name": name, "path": f"/external-links/{pk}", "icon": "LinkOutlined"}
+            for pk, name in visible_external_links(user).values_list("pk", "name")
+        )
+
         # 超管返回全部菜单
         if user.is_superuser:
             return success_response(all_menus)

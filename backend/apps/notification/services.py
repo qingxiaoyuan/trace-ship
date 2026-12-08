@@ -52,7 +52,9 @@ class NotificationService:
         )
 
     @staticmethod
-    def notify_system(users, title: str, content: str, is_strong: bool = False) -> int:
+    def notify_system(
+        users, title: str, content: str, is_strong: bool = False, *, related_type: str = "", related_id: str = "",
+    ) -> int:
         """
         系统通知批量下发（管理员在「系统管理 · 通知发送」触发）
 
@@ -75,6 +77,8 @@ class NotificationService:
                 title=title,
                 content=content,
                 is_strong=is_strong,
+                related_type=related_type,
+                related_id=related_id,
             )
             for user in users
         ]

@@ -24,7 +24,7 @@
   color: #6254e8;
 }
 
-.sidebar-nav button:focus-visible {
+.sidebar-nav :is(button, a):focus-visible {
   outline: 2px solid #a69bff;
   outline-offset: 2px;
 }

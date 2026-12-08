@@ -17,12 +17,11 @@ const queryClient = new QueryClient({
 });
 
 function App() {
-  const hydrated = useAuthStore((state) => state.hydrated);
   const restoreStarted = useRef(false);
 
   useEffect(() => {
     // SSO 页面正在用 OA 一次性凭证建立新会话时，不要并发恢复旧会话。
-    if (hydrated && !restoreStarted.current && window.location.pathname !== '/sso') {
+    if (!restoreStarted.current && window.location.pathname !== '/sso') {
       // StrictMode 会重放挂载 effect；刷新令牌会轮换，因此每次挂载只恢复一次。
       restoreStarted.current = true;
       const refreshToken = useAuthStore.getState().refreshToken;
@@ -30,7 +29,7 @@ function App() {
         useAuthStore.getState().initializeAuth();
       }
     }
-  }, [hydrated]);
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
