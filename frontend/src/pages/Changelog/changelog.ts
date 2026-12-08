@@ -27,6 +27,14 @@ export interface ChangelogEntry {
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    version: '2026.12.08', date: '2026-12-08',
+    items: [
+      { category: 'feature', text: '系统配置可按角色添加菜单外链，并向有权限的用户推送站内通知。桌面和手机均可从菜单或通知打开，停用外链或收回角色后，旧入口也会核验权限。' },
+      { category: 'fix', text: '连续打开外链或刷新原标签页时能恢复登录。外链的最后一个可见角色被删除后，管理员仍可直接停用该外链。' },
+      { category: 'improvement', text: '外链菜单与同级菜单配色一致，通知中的「打开外链」改为高对比度白字。手机上编辑、推送和删除外链更容易点选，外链无法打开时可从提示卡返回工作台。' },
+    ],
+  },
+  {
     version: '2026.12.02', date: '2026-12-02',
     items: [
       { category: 'feature', text: '维保人员可按项目、仓库和版本类型对比发布说明，兼任其他角色时可从发布看板进入。同刻发布的版本在区间内一并展示，遇到不完整的变更字段会提示核对原文。' },

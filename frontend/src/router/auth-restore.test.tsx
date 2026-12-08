@@ -22,7 +22,7 @@ beforeEach(async () => {
   localStorage.setItem('accessToken', 'saved-access');
   localStorage.setItem('refreshToken', 'saved-refresh');
   useAuthStore.setState({ token: 'saved-access', refreshToken: 'saved-refresh', user: null, menus: [],
-    hydrated: true, isAuthenticated: false, isInitializing: false });
+    isAuthenticated: false, isInitializing: false });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   Object.defineProperty(window, 'matchMedia', {
@@ -94,6 +94,18 @@ describe('刷新任务深链时恢复会话', () => {
     expect(router.state.location.pathname).toBe('/login');
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
     expect(useAuthStore.getState().refreshToken).toBeNull();
+  });
+
+  it('其他标签页先完成令牌轮换时，用新会话打开原深链', async () => {
+    render(<App />);
+    await waitFor(() => expect(requests).toContain('/auth/token/refresh/'));
+    localStorage.setItem('accessToken', 'other-access');
+    localStorage.setItem('refreshToken', 'other-refresh');
+    await act(async () => { rejectRefresh(new Error('旧令牌已轮换')); });
+    expect(await screen.findByText('刷新定位任务')).toBeTruthy();
+    expect(useAuthStore.getState().token).toBe('other-access');
+    expect(useAuthStore.getState().refreshToken).toBe('other-refresh');
+    expect(router.state.location.pathname).toBe('/packages/deep-task');
   });
 
   it('没有持久化会话时直接进入登录，不等待不存在的恢复请求', async () => {

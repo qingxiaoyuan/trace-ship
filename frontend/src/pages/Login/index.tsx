@@ -49,7 +49,6 @@ export default function Login() {
   const navigate = useNavigate();
   const login = useAuthStore((state) => state.login);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  const hydrated = useAuthStore((state) => state.hydrated);
 
   const [activeTab, setActiveTab] = useState<LoginTab>("domain");
   const [username, setUsername] = useState("");
@@ -64,10 +63,10 @@ export default function Login() {
   const isMobile = !screens.lg;
 
   useEffect(() => {
-    if (hydrated && isAuthenticated) {
+    if (isAuthenticated) {
       navigate("/", { replace: true });
     }
-  }, [hydrated, isAuthenticated, navigate]);
+  }, [isAuthenticated, navigate]);
 
   const validate = () => {
     const nextErrors: { username?: string; password?: string } = {};

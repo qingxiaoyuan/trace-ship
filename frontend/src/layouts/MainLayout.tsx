@@ -1,5 +1,6 @@
 import { Outlet, useLocation } from 'react-router-dom';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { refreshMenus } from '@/stores/authStore';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { MobileTabBar } from './components/MobileTabBar';
@@ -17,6 +18,13 @@ export function MainLayout() {
 }
 
 function MainLayoutContent() {
+  useEffect(() => {
+    function onVisible() {
+      if (document.visibilityState === 'visible') void refreshMenus();
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
   const context = useDashboardContext();
   const location = useLocation();
   const maintainerHome = context?.layout_mode === 'maintainer'

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
+import { login } from './helpers/login';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -7,15 +8,6 @@ import path from 'node:path';
 const fixture = JSON.parse(readFileSync(process.env.SMOKE_MANIFEST!, 'utf8'));
 const sample = fixture.archive_catalog;
 const report = process.env.SMOKE_REPORT_DIR!;
-
-async function login(page: Page, username: string) {
-  await page.goto('/login');
-  await page.getByRole('button', { name: '本地账号', exact: true }).click();
-  await page.getByPlaceholder('请输入本地账号').fill(username);
-  await page.getByPlaceholder('请输入密码', { exact: true }).fill(fixture.password);
-  await page.getByRole('button', { name: '登 录', exact: true }).click();
-  await expect(page).not.toHaveURL(/\/login/);
-}
 
 async function verifySourceDownload(page: Page, button: Locator) {
   const downloading = page.waitForEvent('download');
@@ -26,7 +18,7 @@ async function verifySourceDownload(page: Page, button: Locator) {
 }
 
 test('归档管理员跨项目阅读历史、固定提交整仓下载、提交缺失可见', async ({ page }) => {
-  await login(page, sample.username);
+  await login(page, sample.username, fixture.password);
   await page.getByRole('button', { name: '归档管理员看板', exact: true }).first().click();
   await expect(page.getByText('登录成功', { exact: true })).toBeHidden();
   for (const width of [1440, 375]) {
@@ -75,7 +67,7 @@ test('OA 手机端可以查看归档版本并收起看板和详情的下载入�
     userAgent: 'Mozilla/5.0 (Linux; Android 13) Mobile KKWebView',
   });
   try {
-    await login(page, sample.username);
+    await login(page, sample.username, fixture.password);
     await page.goto('/oa-archives');
     const version = page.getByRole('link', { name: /归档目录样本 · V1\.2\.3/ });
     await expect(version).toBeVisible();
@@ -89,7 +81,7 @@ test('OA 手机端可以查看归档版本并收起看板和详情的下载入�
 });
 
 test('空归档目录提示收录条件并隐藏分页', async ({ page }) => {
-  await login(page, sample.username);
+  await login(page, sample.username, fixture.password);
   await page.route(/\/api\/releases\/oa-archives\/\?page=1$/, route => route.fulfill({
     json: { code: 0, data: { results: [], total: 0, page: 1, page_size: 20 } },
   }));
@@ -106,7 +98,7 @@ test('空归档目录提示收录条件并隐藏分页', async ({ page }) => {
 });
 
 test('归档目录按服务端分页并从详情返回原页', async ({ page }) => {
-  await login(page, sample.username);
+  await login(page, sample.username, fixture.password);
   await page.route('**/api/releases/oa-archives/?*', route => {
     const url = new URL(route.request().url());
     url.searchParams.set('page_size', '1');
@@ -135,7 +127,7 @@ test('归档目录按服务端分页并从详情返回原页', async ({ page }) 
 });
 
 test('超管查看他人发起的发布审批与终态记录', async ({ page }) => {
-  await login(page, fixture.settings.username);
+  await login(page, fixture.settings.username, fixture.password);
   await page.goto('/workflows');
   await page.getByRole('button', { name: '全部流程' }).click();
   await page.getByLabel('流程状态').selectOption('rejected');
@@ -162,7 +154,7 @@ async function editArchivist(page: Page) {
 }
 
 test('桌面和手机上的归档角色卡片与普通角色等高', async ({ page }) => {
-  await login(page, fixture.settings.username);
+  await login(page, fixture.settings.username, fixture.password);
   const grant = await editArchivist(page);
   const archiveCard = page.locator('label').filter({ has: grant });
   const roleCard = page.getByRole('button', { name: /开发人员.*developer/ });
@@ -178,7 +170,7 @@ test('桌面和手机上的归档角色卡片与普通角色等高', async ({ pa
 });
 
 test('撤权后旧资料表单不会恢复身份，现有会话重新进入详情须先核验', async ({ page, browser }) => {
-  await login(page, fixture.settings.username);
+  await login(page, fixture.settings.username, fixture.password);
   const grant = await editArchivist(page);
   await expect(grant).toBeChecked();
   const options = { baseURL: process.env.SMOKE_BASE_URL };
@@ -186,9 +178,9 @@ test('撤权后旧资料表单不会恢复身份，现有会话重新进入详�
   const actor = await browser.newPage(options);
   let allowDetail: (() => void) | undefined;
   try {
-    await login(fellow, sample.fellow);
+    await login(fellow, sample.fellow, fixture.password);
     await expect(await editArchivist(fellow)).toBeChecked();
-    await login(actor, sample.username);
+    await login(actor, sample.username, fixture.password);
     await actor.goto('/oa-archives');
     const archived = actor.getByRole('link', { name: /归档目录样本 · V1\.2\.3/ });
     await archived.click();

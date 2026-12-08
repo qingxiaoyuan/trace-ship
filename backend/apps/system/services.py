@@ -7,12 +7,45 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q, QuerySet
+from rest_framework.generics import get_object_or_404
 
-from apps.system.models import OperationLog, SystemConfig
+from apps.account.models import User
+from apps.notification.services import NotificationService
+from apps.system.models import ExternalLink, OperationLog, SystemConfig
 
 DOWNLOAD_CIDRS_KEY = "download_allowed_cidrs"
 DOWNLOAD_PROXIES_KEY = "download_trusted_proxy_cidrs"
 DOWNLOAD_POLICY_KEYS = (DOWNLOAD_CIDRS_KEY, DOWNLOAD_PROXIES_KEY)
+
+
+def external_link_recipients(link_id) -> QuerySet:
+    """菜单查询与推送共用授权条件，兼任多个目标角色的用户只计一次。"""
+    return User.objects.filter(is_active=True).filter(
+        Q(is_superuser=True) | Q(user_roles__role__external_links=link_id)
+    ).distinct()
+
+
+def visible_external_links(user: User) -> QuerySet:
+    allowed = external_link_recipients(OuterRef("pk")).filter(pk=user.pk)
+    return ExternalLink.objects.filter(Exists(allowed), enabled=True)
+
+
+class ExternalLinkDisabled(ValueError):
+    """已停用的外链不能推送。"""
+
+
+@transaction.atomic
+def push_external_link(link_id) -> int:
+    """锁内核对启用状态，按当前可见范围发送站内通知。"""
+    link = get_object_or_404(ExternalLink.objects.select_for_update(), pk=link_id)
+    if not link.enabled:
+        raise ExternalLinkDisabled("请先启用此外链再推送")
+    return NotificationService.notify_system(
+        external_link_recipients(link.pk).only("pk"), f"菜单外链 · {link.name}",
+        f"可从主菜单的「外链」分组或本通知打开「{link.name}」。",
+        related_type="external_link", related_id=str(link.pk),
+    )
 
 
 class DownloadPolicyConfig:

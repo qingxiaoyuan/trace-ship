@@ -1,0 +1,18 @@
+/* 编辑弹窗和操作确认框由 Ant Design 渲染到卡片外。 */
+@media (max-width: 767.98px) {
+  .external-link-editor :is(.ant-input, .ant-select, .ant-btn, .ant-modal-close),
+  .external-link-confirm .ant-btn {
+    min-height: 36px;
+  }
+
+  .external-link-editor .ant-modal-close {
+    min-width: 36px;
+  }
+
+  .external-link-editor .ant-switch {
+    --ant-switch-track-height: 36px;
+    --ant-switch-track-min-width: 64px;
+    --ant-switch-handle-size: 28px;
+    --ant-switch-track-padding: 4px;
+  }
+}

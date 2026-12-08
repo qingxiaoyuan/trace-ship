@@ -2023,6 +2023,21 @@
 
 `GET /api/system/configs/oa-archive/` 与 `PUT /api/system/configs/oa-archive/` 均要求 `system.config` 权限（超管放行）。请求及响应数据为 `{url: "完整 HTTP(S) 接口地址"}`，空字符串表示未配置。建议路径为 `/api/v1/ticketscript/create_software_archive_with_number`。拒绝相对地址、非 HTTP(S)、URL 中认证信息和片段；不复用 SSO 地址或令牌。`oa_archive_url` 仅允许通过此专用接口保存，公开配置接口不返回该地址。保存与读取不访问 OA。
 
+### 13.1B 菜单外链
+
+系统配置权限 `system.config` 可维护外链。每条外链包含 `id`、`name`、`url`、`roles`（系统角色 UUID 数组）和 `enabled`。新建时至少选择一个角色，地址支持含路径、查询参数和片段的 HTTP(S) 内网站点。
+
+| 方法 | 路径 | 行为 |
+| --- | --- | --- |
+| GET / POST | `/api/system/external-links/` | 读取全部配置或新增外链 |
+| GET / PUT / PATCH / DELETE | `/api/system/external-links/{id}/` | 读取、修改或删除一条配置 |
+| POST | `/api/system/external-links/{id}/push/` | 另需 `system.notification` 权限。为所选角色的启用用户和启用超管各发一条站内通知，返回 `{count}` |
+| GET | `/api/system/external-links/{id}/target/` | 登录用户点击时按当前角色及启用状态核验，返回 `{url}`。已删除、已停用或无权访问均返回 404 |
+
+`/api/auth/menus/` 仅下发可见项的站内入口 `/external-links/{id}`。通知保存 `related_type=external_link` 及该 ID，打开时使用最新配置。
+
+若已配置的系统角色全部被删除，启用的外链仅对启用的超级管理员可见。此时可用 `PATCH {"enabled": false}` 直接停用，省略 `roles` 会保留现有授权范围。
+
 ### 13.2 LDAP 连接测试
 
 - **POST** `/api/system/configs/ldap-test/`

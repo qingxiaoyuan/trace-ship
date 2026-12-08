@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { sharedAiConfigKeys, systemApi } from '@/api/system';
 import type { SystemConfig } from '@/api/system';
+import { ExternalLinksCard } from './ExternalLinksCard';
 import { NexusIntegrationCard } from './NexusIntegrationCard';
 import { LdapIntegrationCard } from './LdapIntegrationCard';
 import { SsoIntegrationCard } from './SsoIntegrationCard';
@@ -175,6 +176,8 @@ export default function SystemConfigPage() {
           新增配置
         </button>
       </div>
+
+      <ExternalLinksCard />
 
       <NexusIntegrationCard />
 

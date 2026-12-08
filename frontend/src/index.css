@@ -254,6 +254,12 @@ body {
   transform: translateY(1px);
 }
 
+/* 链接作为主操作时，文字和图标在默认、访问后和悬停时均保持清晰。 */
+a.btn-glow.btn-glow-link:any-link {
+  color: var(--ts-surface);
+  background-image: linear-gradient(135deg, var(--ts-primary), #4338CA);
+}
+
 /* ============================================================
    可点击区域交互规范
    Tailwind v4 preflight 不会给 <button> 加指针光标，这里统一补齐，

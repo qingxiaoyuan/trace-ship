@@ -4,6 +4,7 @@ import {
   Bell,
   BookOpen,
   Box,
+  ExternalLink,
   FileText,
   FolderKanban,
   GitFork,
@@ -32,6 +33,7 @@ export interface NavItem {
   path: string;
   icon: LucideIcon;
   badge?: string;
+  newTab?: boolean;
 }
 
 export interface NavGroup {
@@ -94,7 +96,7 @@ const pathIconMap: Record<string, LucideIcon> = {
   '/system/logs': ScrollText,
 };
 
-const groupRules = [
+const getGroupRules = (externalPaths: string[]) => [
   { title: '概览', paths: ['/dashboard', '/notifications'] },
   { title: '资源', paths: ['/projects', '/repositories', '/commits', '/credentials'] },
   { title: '发布', paths: ['/releases/create', '/releases', '/workflows', '/oa-archives', '/packages'] },
@@ -110,6 +112,7 @@ const groupRules = [
       '/system/logs',
     ],
   },
+  { title: '外链', paths: externalPaths },
   { title: '支持', paths: ['/guide', '/feedback', '/changelog'] },
 ];
 
@@ -158,11 +161,13 @@ function getMenuSource(menus: MenuItem[]): MenuItem[] {
 }
 
 function toNavItem(source: MenuItem, badge?: string, maintainer = false): NavItem {
+  const newTab = source.path.startsWith('/external-links/');
   return {
     id: source.id,
     name: getNavLabel(source.path, labelMap[source.path] || source.name, maintainer),
     path: source.path,
-    icon: pathIconMap[source.path] || FileText,
+    icon: newTab ? ExternalLink : pathIconMap[source.path] || FileText,
+    newTab,
     badge,
   };
 }
@@ -189,6 +194,7 @@ export function buildGroups(menus: MenuItem[], badges?: Record<string, string>, 
     .filter((item) => !maintainer || (!isMaintainerRestrictedPath(item.path) && !['/commits', '/credentials'].includes(item.path)));
   const menuByPath = new Map(flatMenus.map((item) => [item.path, item]));
 
+  const groupRules = getGroupRules([...menuByPath.keys()].filter(path => path.startsWith('/external-links/')));
   const groups = groupRules
     .map((group) => ({
       title: group.title,

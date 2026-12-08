@@ -93,7 +93,7 @@ function TaskArticle({ active, navItems }: { active: GuideTask; navItems: NavIte
         <details className="guide-reference">
           <summary>功能入口</summary>
           <div className="guide-links">{navItems.filter(item => item.path !== '/guide').map(item =>
-            <Link key={item.path} to={item.path}>{item.name}<ChevronRight size={13} aria-hidden="true" /></Link>)}</div>
+            <Link key={item.path} to={item.path} target={item.newTab ? '_blank' : undefined} rel={item.newTab ? 'noopener noreferrer' : undefined}>{item.name}<ChevronRight size={13} aria-hidden="true" /></Link>)}</div>
         </details>
       </aside>
       {preview && <PictureDialog step={preview} close={() => {
