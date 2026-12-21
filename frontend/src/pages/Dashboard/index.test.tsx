@@ -75,6 +75,7 @@ describe('维保工作台', () => {
   it('读取所属项目的已发布版本，以项目内软件名称和真实发布时间展示', async () => {
     renderDashboard();
     expect(await screen.findByRole('heading', { name: /发布版本/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /切换到.*首页/ })).toBeNull();
     expect(await screen.findByText('项目内软件')).toBeTruthy();
     expect(screen.getByText('发布时间未记录')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'V1.2.3' }).getAttribute('href')).toBe('/releases/version');
@@ -180,6 +181,17 @@ describe('维保工作台', () => {
     expect(releaseQueries.at(-1)).toMatchObject({ project: undefined, repository: undefined, release_type: undefined, search: undefined, page: 1 });
     expect((search as HTMLInputElement).value).toBe('');
     expect(screen.getByRole('button', { name: '全部类型' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('普通用户可切换到维保首页，筛选后仍可切回普通首页', async () => {
+    layoutMode = 'general';
+    renderDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: '切换到维保首页' }));
+    expect(await screen.findByText('项目内软件')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '正式' }));
+    await waitFor(() => expect(releaseQueries.at(-1)?.release_type).toBe('formal'));
+    fireEvent.click(screen.getByRole('button', { name: '切换到普通首页' }));
+    expect(await screen.findByText('我的待办')).toBeTruthy();
   });
 
   it('无项目的通用模式继续加载原工作台内容', async () => {
