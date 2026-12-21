@@ -27,6 +27,12 @@ export interface ChangelogEntry {
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    version: '2026.12.21', date: '2026-12-21',
+    items: [
+      { category: 'feature', text: '普通首页和维保首页可在页面顶部互相切换。仅担任维保人员的用户默认进入维保首页，不显示切换按钮。' },
+    ],
+  },
+  {
     version: '2026.12.08', date: '2026-12-08',
     items: [
       { category: 'feature', text: '系统配置可按角色添加菜单外链，并向有权限的用户推送站内通知。桌面和手机均可从菜单或通知打开，停用外链或收回角色后，旧入口也会核验权限。' },

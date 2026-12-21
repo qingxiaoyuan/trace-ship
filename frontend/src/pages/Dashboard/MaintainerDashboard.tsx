@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Empty, Pagination, Skeleton, Spin } from 'antd';
@@ -32,7 +32,7 @@ function taskMeta(task: MaintainerPackageTask): string {
 }
 
 /** 维保首页复用真实发布与只读摘要接口；查询条件留在地址中，返回可恢复。 */
-export function MaintainerDashboard({ projectCount }: { projectCount: number }) {
+export function MaintainerDashboard({ projectCount, switchButton }: { projectCount: number; switchButton?: ReactNode }) {
   const user = useAuthStore((state) => state.user);
   const navigate = useNavigate();
   const location = useLocation();
@@ -119,13 +119,16 @@ export function MaintainerDashboard({ projectCount }: { projectCount: number }) 
   const rememberScroll = () => sessionStorage.setItem(`maintainer-scroll:${from}`, String(getScrollTop()));
 
   return <div className="maintainer-dashboard">
-    <header className="mnt-heading">
+    <header className="mnt-heading flex-wrap">
       <div>
         <div className="mnt-desktop-title"><h1>维保工作台</h1></div>
         <p className="mnt-greeting">{getGreeting()}，{user?.nickname || user?.username || '你好'}<span>。查看项目版本，跟进维保进展。</span></p>
         <p className="mnt-mobile-scope">你所属的 {projectCount} 个项目{summary.data && <> · {summary.data.software_count} 个软件</>}</p>
       </div>
-      <div className="mnt-date"><CalendarDays size={15} aria-hidden /><p>{dayjs().format('M月D日')}{'  '}{['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][dayjs().day()]}</p></div>
+      <div className={switchButton ? "flex flex-wrap items-center justify-end gap-3" : "contents"}>
+        {switchButton}
+        <div className="mnt-date"><CalendarDays size={15} aria-hidden /><p>{dayjs().format('M月D日')}{'  '}{['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][dayjs().day()]}</p></div>
+      </div>
     </header>
 
     {summary.isError && <Alert className="mnt-summary-error" type="error" showIcon title="项目总览加载失败" description="指标、项目范围和打包近况暂不可用，版本列表仍可单独查询。" action={<Button onClick={() => void summary.refetch()}>重试总览</Button>} />}

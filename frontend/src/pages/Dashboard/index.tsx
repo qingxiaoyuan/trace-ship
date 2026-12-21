@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { type ReactNode, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Grid } from 'antd';
 import dayjs from 'dayjs';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Download,
   GitPullRequestArrow,
@@ -51,14 +52,38 @@ const auditBadgeClass: Record<string, string> = {
   beta: 'border-violet-200 bg-violet-50 text-violet-600',
 };
 
+const actionClass = 'inline-flex h-[38px] items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium';
+const secondaryActionClass = `${actionClass} border border-indigo-100 bg-white text-slate-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600`;
+
 export default function Dashboard() {
   const context = useDashboardContext();
-  return context?.layout_mode === 'maintainer'
-    ? <MaintainerDashboard projectCount={context.visible_project_count} />
-    : <GeneralDashboard />;
+  const [params, setParams] = useSearchParams();
+  if (context?.layout_mode === 'maintainer') {
+    return <MaintainerDashboard projectCount={context.visible_project_count} />;
+  }
+
+  const showMaintainer = params.get('view') === 'maintainer';
+  const switchButton = (
+    <button
+      type="button"
+      className={secondaryActionClass}
+      onClick={() => {
+        const next = new URLSearchParams(params);
+        if (showMaintainer) next.delete('view');
+        else next.set('view', 'maintainer');
+        setParams(next, { replace: true });
+      }}
+    >
+      <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />
+      <span>{showMaintainer ? '切换到普通首页' : '切换到维保首页'}</span>
+    </button>
+  );
+  return showMaintainer && context
+    ? <MaintainerDashboard projectCount={context.visible_project_count} switchButton={switchButton} />
+    : <GeneralDashboard switchButton={switchButton} />;
 }
 
-function GeneralDashboard() {
+function GeneralDashboard({ switchButton }: { switchButton: ReactNode }) {
   const navigate = useNavigate();
   const { message } = useAppMessage();
   const user = useAuthStore((state) => state.user);
@@ -434,13 +459,14 @@ function GeneralDashboard() {
           </>
         )}
       </div>
-      {!isMobile ? (
-        <div className="flex items-center gap-2">
+      {isMobile ? <div>{switchButton}</div> : (
+        <div className="flex flex-wrap items-center gap-2">
+          {switchButton}
           {!hideDownload && (
             <button
               type="button"
               onClick={handleExportWeekly}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-white px-3 py-2 text-[13px] font-medium text-slate-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
+              className={secondaryActionClass}
             >
               <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span>导出周报</span>
@@ -449,13 +475,13 @@ function GeneralDashboard() {
           <button
             type="button"
             onClick={() => navigate('/releases/create')}
-            className="btn-glow inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium text-white"
+            className={`${actionClass} btn-glow text-white`}
           >
             <Rocket className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>新建发布</span>
           </button>
         </div>
-      ) : null}
+      )}
     </div>
   );
 
