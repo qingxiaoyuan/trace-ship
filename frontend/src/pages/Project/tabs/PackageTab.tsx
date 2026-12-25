@@ -7,7 +7,7 @@ import { PermissionAlert } from '@/components/PermissionAlert';
 import { PackageConfigModal } from '@/components/PackageConfigModal';
 import { PackageTriggerModal } from '@/components/PackageTriggerModal';
 import { ConfigList } from '@/pages/Package/components/ConfigList';
-import { fetchAllPages } from '@/pages/Package/components/boardData';
+import { fetchAllPages } from '@/utils/fetchAllPages';
 import { useProjectRole } from '@/hooks/useProjectRole';
 import type { PackageConfig } from '@/types';
 

@@ -542,7 +542,7 @@ class ProjectMemberViewSet(NestedProjectPermissionMixin, StandardModelViewSet):
             ProjectMember.objects
             .select_related("user", "project")
             .filter(project_id=self.kwargs["project_pk"])
-            .order_by("-created_at")
+            .order_by("-created_at", "id")
         )
 
     def create(self, request: Request, *args, **kwargs) -> Response:

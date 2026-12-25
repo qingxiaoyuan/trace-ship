@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PackageConfig, PackageTask } from '@/types';
+import { fetchAllPages } from '@/utils/fetchAllPages';
 import {
-  fetchAllPages,
   groupConfigsByRepository,
   groupTasksByRepository,
   mergePackageTasks,

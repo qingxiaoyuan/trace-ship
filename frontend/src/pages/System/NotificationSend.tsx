@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { App, Button, Form, Input, Radio, Select, Switch } from 'antd';
 import { Bell, Send, Users } from 'lucide-react';
 import { notificationApi } from '@/api/notification';
-import { accountApi, type AccountUser } from '@/api/account';
+import { useAllUsers } from '@/hooks/useAllUsers';
+import type { AccountUser } from '@/api/account';
 
 interface BroadcastFormValues {
   title: string;
@@ -21,11 +22,7 @@ export default function NotificationSend() {
   const [lastSent, setLastSent] = useState<number | null>(null);
 
   // 指定用户时加载用户列表（人员查询全员可读，普通管理员也可用）
-  const { data: usersData, isLoading: usersLoading } = useQuery({
-    queryKey: ['notification-broadcast-users'],
-    queryFn: () => accountApi.getUsers({ page_size: 1000 }),
-    enabled: scope === 'users',
-  });
+  const { data: usersData, isLoading: usersLoading } = useAllUsers(scope === 'users');
   const userOptions = useMemo(
     () =>
       (usersData?.results || [])

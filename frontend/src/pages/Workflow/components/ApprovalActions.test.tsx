@@ -6,7 +6,7 @@ import { ApprovalActions } from './ApprovalActions';
 import type { WorkflowInstance } from '@/types';
 import type { DetailSource } from '../types';
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('上一个节点是 AI 时不展示回退，以免重复进入已完成的审查', () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -63,4 +63,35 @@ it('时间线保留多人的处理结果及意见原文，隐藏待办并按处�
   expect(items[0].querySelector('p')?.textContent).toBe('同意发布\n请关注运行结果');
   expect(items[1].querySelector('p')).toBeNull();
   expect(items[0].querySelector('time')?.dateTime).toBe('2026-10-29T10:00:00Z');
+});
+
+it.each(['李明', 'staff101'])('按 %s 搜索转交人并提交对应用户 ID', async (keyword) => {
+  const { fireEvent, waitFor } = await import('@testing-library/react');
+  const { workflowApi } = await import('@/api/workflow');
+  const { accountApi } = await import('@/api/account');
+  vi.spyOn(accountApi, 'getUsers').mockResolvedValue({
+    page: 1, page_size: 100, total: 2,
+    results: ['张三', '李明'].map((nickname, i) => ({
+      id: String(100 + i), username: 'staff' + (100 + i), nickname,
+      source: 'ldap', is_active: true, is_superuser: false, roles: [], created_at: '',
+    })),
+  });
+  const transfer = vi.spyOn(workflowApi, 'transferTask').mockResolvedValue({} as never);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  window.matchMedia = vi.fn().mockReturnValue({ matches: false, addListener() {}, removeListener() {} });
+  const instance = { status: 'running', tasks: [{ id: 'task', can_act: true }],
+    graph_data: { nodes: [], edges: [] },
+  } as unknown as WorkflowInstance;
+  render(<QueryClientProvider client={new QueryClient()}><App>
+    <ApprovalActions instance={instance} source={{ taskId: 'task', readOnly: false } as DetailSource} onBack={() => {}} />
+  </App></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '转交' }));
+  const input = screen.getByRole('combobox');
+  fireEvent.mouseDown(input);
+  await screen.findByText('张三 (staff100)');
+  fireEvent.change(input, { target: { value: keyword } });
+  await waitFor(() => expect(screen.queryByText('张三 (staff100)')).toBeNull());
+  fireEvent.click(screen.getByText('李明 (staff101)'));
+  fireEvent.click(screen.getByRole('button', { name: '确认转交' }));
+  await waitFor(() => expect(transfer).toHaveBeenCalledWith('task', { to_user_id: '101', comment: '' }));
 });

@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Forward, MessageSquareText, Undo2 as RollbackIcon, X } from 'lucide-react';
 import { Select, Button } from 'antd';
 import dayjs from 'dayjs';
 import { workflowApi } from '@/api/workflow';
-import { accountApi } from '@/api/account';
+import { useAllUsers } from '@/hooks/useAllUsers';
 import { useAppMessage } from '@/hooks/useAppMessage';
 import { workflowStatusMap } from '../constants';
 import type { DetailSource } from '../types';
@@ -103,11 +103,7 @@ export function ApprovalActions({ source, instance, onBack }: ApprovalActionsPro
 
   const taskId = source.taskId;
   const canApprove = !source.readOnly && !!taskId && instance?.tasks?.some((task) => task.id === taskId && task.can_act === true);
-  const { data: usersData } = useQuery({
-    queryKey: ['users-for-transfer'],
-    queryFn: () => accountApi.getUsers({ page_size: 1000 }),
-    enabled: transferMode,
-  });
+  const { data: usersData } = useAllUsers(transferMode);
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['workflow-todo'] });
@@ -157,7 +153,9 @@ export function ApprovalActions({ source, instance, onBack }: ApprovalActionsPro
             {transferMode ? (
               <>
                 <Select
-                  placeholder="选择转交人"
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="搜索姓名或账号"
                   className="w-full sm:w-[180px]"
                   value={toUserId || undefined}
                   onChange={setToUserId}

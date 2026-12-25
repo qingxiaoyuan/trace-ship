@@ -5,7 +5,7 @@ import type { NormalizedError } from '@/api/request';
 import { accountApi } from '@/api/account';
 import { externalLinksApi, type ExternalLinkConfig, type ExternalLinkInput } from '@/api/externalLinks';
 import { refreshMenus, useAuthStore } from '@/stores/authStore';
-import { fetchAllPages } from '@/pages/Package/components/boardData';
+import { fetchAllPages } from '@/utils/fetchAllPages';
 import './externalLinksCard.css';
 
 const emptyLink: ExternalLinkInput = { name: '', url: '', roles: [], enabled: true };

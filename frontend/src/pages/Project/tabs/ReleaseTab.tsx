@@ -13,7 +13,7 @@ import {
 import { StatusTag, type StatusType } from '@/components/StatusTag';
 import { PermissionAlert } from '@/components/PermissionAlert';
 import { getAvatarColor } from '@/utils/avatar';
-import { fetchAllPages } from '@/pages/Package/components/boardData';
+import { fetchAllPages } from '@/utils/fetchAllPages';
 import type { ProjectComponent, Release } from '@/types';
 
 const typeDisplay: Record<string, { status: StatusType; text: string }> = {
