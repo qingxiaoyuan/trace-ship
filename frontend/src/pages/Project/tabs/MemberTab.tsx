@@ -3,7 +3,8 @@ import { App, Form, Select, Button } from 'antd';
 import { Plus, Search, User, Trash2, CalendarDays, UserPlus, X, Info } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
-import { accountApi, type AccountUser } from '@/api/account';
+import { useAllUsers } from '@/hooks/useAllUsers';
+import type { AccountUser } from '@/api/account';
 import { projectApi } from '@/api/project';
 import {
   projectMemberApi,
@@ -142,11 +143,7 @@ export function MemberTab({ projectId, active = true }: MemberTabProps) {
   const { canManage, canAddMember, grantableRoles } = useProjectRole(project);
   const roleOptions = useMemo(() => buildRoleOptions(grantableRoles), [grantableRoles]);
 
-  const { data: usersData, isLoading: usersLoading } = useQuery({
-    queryKey: ['account-users-all'],
-    queryFn: () => accountApi.getUsers({ page_size: 1000 }),
-    enabled: active && isModalOpen,
-  });
+  const { data: usersData, isLoading: usersLoading } = useAllUsers(active && isModalOpen);
 
   const addMutation = useMutation({
     mutationFn: (values: { user_ids: string[]; role: ProjectMemberRole }) =>
@@ -210,7 +207,7 @@ export function MemberTab({ projectId, active = true }: MemberTabProps) {
 
   const userOptions = useMemo(() => {
     // 过滤掉已在项目中的用户与已停用用户，避免重复添加、避免拉入停用账号
-    const existingIds = new Set((data?.results || []).map((m) => String(m.user_id)));
+    const existingIds = new Set((data?.results || []).map((m) => String(m.user.id)));
     return (usersData?.results || [])
       .filter((u: AccountUser) => u.is_active !== false && !existingIds.has(String(u.id)))
       .map((u: AccountUser) => ({

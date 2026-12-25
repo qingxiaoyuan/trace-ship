@@ -1,3 +1,4 @@
+import { fetchAllPages } from '@/utils/fetchAllPages';
 import { get, post, put, del } from './request';
 import type { PaginatedData } from '@/types';
 
@@ -59,6 +60,7 @@ export interface RoleListParams {
 }
 
 export const accountApi = {
+  getAllUsers: () => fetchAllPages((page, page_size) => accountApi.getUsers({ page, page_size })),
   getUsers: (params?: UserListParams) =>
     get<PaginatedData<AccountUser>>('/account/users/', { params }),
   getUser: (id: string) => get<AccountUser>(`/account/users/${id}/`),

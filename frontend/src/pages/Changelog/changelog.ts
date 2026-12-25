@@ -27,6 +27,12 @@ export interface ChangelogEntry {
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    version: '2026.12.25', date: '2026-12-25',
+    items: [
+      { category: 'fix', text: '员工超过 100 人时，添加项目成员、选择项目负责人、指定审批人、转交审批和发送通知都能搜索并选择第 100 人之后的员工。' },
+    ],
+  },
+  {
     version: '2026.12.21', date: '2026-12-21',
     items: [
       { category: 'feature', text: '普通首页和维保首页可在页面顶部互相切换。仅担任维保人员的用户默认进入维保首页，不显示切换按钮。' },

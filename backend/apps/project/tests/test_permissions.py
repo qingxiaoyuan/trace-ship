@@ -651,3 +651,18 @@ def test_effective_role_software_admin_passes_all_role_gates(project, software_a
         IsProjectPackageAdmin,
     ):
         assert perm_cls()._check(project, software_admin) is True, perm_cls.__name__
+
+
+@pytest.mark.django_db
+def test_member_pages_with_same_creation_time(project, manager):
+    """同一时间加入的成员按主键稳定分页，每人只出现一次。"""
+    members = ProjectMember.objects.filter(project=project)
+    members.update(created_at=members.first().created_at)
+    client = auth_client(manager)
+    ids = []
+    for page in (1, 2):
+        response = client.get(f"/api/projects/{project.id}/members/", {"page_size": 1, "page": page})
+        assert response.status_code == 200
+        ids.extend(item["id"] for item in response.data["data"]["results"])
+
+    assert ids == [str(member.id) for member in members.order_by("id")]

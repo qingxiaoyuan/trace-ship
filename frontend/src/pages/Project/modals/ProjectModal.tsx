@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Form, Input, Select, Radio } from 'antd';
 import { Package } from 'lucide-react';
 import { TsModal } from '@/components/TsModal';
 import { useModalDraft } from '@/hooks/useModalDraft';
-import { accountApi, type AccountUser } from '@/api/account';
+import { useAllUsers } from '@/hooks/useAllUsers';
 import { useAuthStore } from '@/stores/authStore';
 import type { Project } from '@/types';
 
@@ -16,20 +16,12 @@ interface ProjectModalProps {
 
 export function ProjectModal({ open, project, onCancel, onOk }: ProjectModalProps) {
   const [form] = Form.useForm();
-  const [users, setUsers] = useState<AccountUser[]>([]);
+  const { data: users } = useAllUsers(open);
   const currentUser = useAuthStore((s) => s.user);
   const draft = useModalDraft(open, project ? `project:${project.id}` : 'project:new', () => ({
     ...(project || { status: 'active' }),
     ...(!project && currentUser ? { leader_id: currentUser.id } : {}),
   }));
-
-  useEffect(() => {
-    if (open) {
-      accountApi.getUsers({ page_size: 1000 }).then((res) => {
-        setUsers(res.results || []);
-      });
-    }
-  }, [open]);
 
   useEffect(() => {
     if (!open || !draft.value) return;
@@ -88,7 +80,7 @@ export function ProjectModal({ open, project, onCancel, onOk }: ProjectModalProp
           <Select
             showSearch
             placeholder="请选择项目负责人"
-            options={users.map((u) => ({ label: u.nickname || u.username, value: u.id }))}
+            options={(users?.results ?? []).map((u) => ({ label: u.nickname || u.username, value: u.id }))}
             filterOption={(input, option) =>
               String(option?.label ?? '')
                 .toLowerCase()

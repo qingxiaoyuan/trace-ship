@@ -29,7 +29,7 @@ import { Dropdown } from '@/components/Dropdown';
 import { ApprovalFlowPreview } from '@/components/ApprovalFlowPreview';
 import { PermissionAlert } from '@/components/PermissionAlert';
 import { workflowApi } from '@/api/workflow';
-import { accountApi } from '@/api/account';
+import { useAllUsers } from '@/hooks/useAllUsers';
 import { useAppMessage } from '@/hooks/useAppMessage';
 import type {
   Repository,
@@ -146,11 +146,7 @@ export function WorkflowTab({ repository, active = true }: WorkflowTabProps) {
 
   const canManage = !error && !!data?.results.find((definition) => definition.id === editingDef?.id)?.can_edit;
 
-  const { data: usersData } = useQuery({
-    queryKey: ['users-for-workflow'],
-    queryFn: () => accountApi.getUsers({ page_size: 1000 }),
-    enabled: active && canManage && editOpen,
-  });
+  const { data: usersData } = useAllUsers(active && canManage && editOpen);
 
   // 同一组件切到另一个仓库时丢掉上一份审批草稿，避免把 A 的节点保存到 B。
   if (repository.id !== boundRepoId) {

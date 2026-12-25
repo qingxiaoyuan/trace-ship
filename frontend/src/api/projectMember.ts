@@ -1,3 +1,4 @@
+import { fetchAllPages } from '@/utils/fetchAllPages';
 import { get, post, patch, del } from './request';
 import type { PaginatedData } from '@/types';
 
@@ -42,9 +43,9 @@ export interface BatchAddProjectMemberResult {
 
 export const projectMemberApi = {
   getMembers: (projectId: string) =>
-    get<PaginatedData<ProjectMember>>(`/projects/${projectId}/members/`, {
-      params: { page_size: 1000 },
-    }),
+    fetchAllPages((page, page_size) => get<PaginatedData<ProjectMember>>(`/projects/${projectId}/members/`, {
+      params: { page, page_size },
+    })),
   addMember: (projectId: string, data: AddProjectMemberData) =>
     post<ProjectMember>(`/projects/${projectId}/members/`, data),
   addMembers: (projectId: string, data: BatchAddProjectMemberData) =>
