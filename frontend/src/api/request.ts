@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { AxiosError, AxiosInstance, AxiosRequestConfig } from 'axios';
 import type { ApiResponse } from '@/types';
+import { translateValidationText, validationFieldPath } from './validationFields';
 import { refreshAccessToken } from './authRefresh';
 
 declare module 'axios' {
@@ -94,8 +95,45 @@ function isAuthRequest(url?: string) {
   return url?.includes('/auth/token/refresh') || url?.includes('/auth/login') || url?.includes('/auth/sso/');
 }
 
+const REQUEST_ERROR = 40000;
+const PARAMETER_ERROR = 40001;
+const validationMessages = new Set(['参数错误', '参数校验失败', '请求参数有误', '请求参数有误，请检查输入']);
+
+/** 展开字段错误。字符串列表属于同一字段，对象列表按表单中的行号标记。 */
+function validationLines(value: unknown, path = ''): string[] {
+  if (typeof value === 'string') {
+    const text = translateValidationText(value.trim());
+    if (!text) return [];
+    return [path ? `${path}：${text}` : text];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item, index) =>
+      validationLines(item, item && typeof item === 'object' ? validationFieldPath(path, index) : path),
+    );
+  }
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, item]) => {
+    return validationLines(item, validationFieldPath(path, key));
+  });
+}
+
+function validationMessage(status: number | undefined, data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return;
+  const body = data as { code?: number; message?: unknown; data?: unknown; detail?: unknown };
+  // 仅展开校验响应，避免把服务器异常中的内部诊断信息作为提示。
+  const isBusinessValidation = status === 200 && (body.code === REQUEST_ERROR || body.code === PARAMETER_ERROR);
+  if (status !== 400 && status !== 422 && !isBusinessValidation) return;
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  if (message && !validationMessages.has(message)) return translateValidationText(message);
+  const details = body.data ?? body.detail ?? (body.code == null && !message ? data : undefined);
+  const lines = validationLines(details);
+  return lines.map((line, index) => index && !lines[index - 1].endsWith('。') ? `；${line}` : line).join('') || undefined;
+}
+
 /** 从后端响应体与 HTTP 状态码中提取面向用户的具体错误原因 */
 function extractFriendlyMessage(status: number | undefined, data: unknown): string {
+  const validation = validationMessage(status, data);
+  if (validation) return validation;
   const body = data as { message?: unknown; detail?: unknown } | undefined;
   if (body && typeof body.message === 'string' && body.message) {
     return body.message;
@@ -136,7 +174,7 @@ function normalizeError(
     status === 403 || (typeof body.code === 'number' && Math.floor(body.code / 100) === 403);
   const normalized: NormalizedError = {
     code: body.code,
-    message: body.message ?? friendlyMessage,
+    message: friendlyMessage,
     data: body.data,
     status,
     friendlyMessage,
@@ -209,6 +247,8 @@ request.interceptors.response.use(
     const data = await decodeDownloadError(error.response?.data) as ApiResponse<unknown> | undefined;
 
     if (isAuthRequest(originalRequest?.url)) {
+      const validation = validationMessage(error.response?.status, data);
+      if (validation) return Promise.reject({ ...data, message: validation });
       return Promise.reject(data || error);
     }
 
