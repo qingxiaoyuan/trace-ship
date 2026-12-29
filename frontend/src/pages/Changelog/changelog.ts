@@ -27,6 +27,12 @@ export interface ChangelogEntry {
 
 export const changelogEntries: ChangelogEntry[] = [
   {
+    version: '2026.12.29', date: '2026-12-29',
+    items: [
+      { category: 'fix', text: '提交表单遇到“参数错误”时，若后台返回了具体原因，提示会显示错误文本和已识别的中文字段名，列表中的错误还会标明第几项。构建目录和产物目录分别提示，组合唯一性校验也会显示中文字段名。' },
+    ],
+  },
+  {
     version: '2026.12.25', date: '2026-12-25',
     items: [
       { category: 'fix', text: '员工超过 100 人时，添加项目成员、选择项目负责人、指定审批人、转交审批和发送通知都能搜索并选择第 100 人之后的员工。' },
