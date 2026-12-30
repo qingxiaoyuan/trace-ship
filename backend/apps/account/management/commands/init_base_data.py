@@ -2,12 +2,23 @@
 初始化基础数据命令
 
 创建默认权限、基础角色、超管账号，并将超管绑定到 super_admin 角色。
-可重复执行，使用 get_or_create 保证幂等。
+默认权限仅在新建角色时写入，重复执行保留管理员保存的权限。
 """
 
-from django.core.management.base import BaseCommand
+from typing import TypedDict
 
-from apps.account.models import Permission, Role, RolePermission, User, UserRole
+from django.core.management.base import BaseCommand
+from django.db import transaction
+
+from apps.account.models import Permission, Role, User, UserRole
+
+
+class RoleDefaults(TypedDict):
+    """新建内置角色时使用的名称、编码和默认权限码。"""
+
+    name: str
+    code: str
+    perms: list[str]
 
 
 class Command(BaseCommand):
@@ -26,6 +37,7 @@ class Command(BaseCommand):
             help="强制重置 admin 账号密码为 admin@123（用于本地部署或密码丢失恢复）",
         )
 
+    @transaction.atomic
     def handle(self, *args, **options) -> None:
         """
         命令入口
@@ -69,8 +81,8 @@ class Command(BaseCommand):
             permission_map[item["code"]] = perm
 
         # 创建基础角色及权限绑定关系
-        roles_data: list[dict[str, any]] = [
-           {"name": "超级管理员", "code": "super_admin", "perms": list(permission_map.keys())},
+        roles_data: list[RoleDefaults] = [
+            {"name": "超级管理员", "code": "super_admin", "perms": list(permission_map.keys())},
             {"name": "开发人员", "code": "developer", "perms": [
                 "project.view", "repository.view",
                 "credential.view",
@@ -92,17 +104,15 @@ class Command(BaseCommand):
             ]},
         ]
         role_map: dict[str, Role] = {}
-        for item in roles_data:
-            role, _ = Role.objects.get_or_create(
-                code=item["code"],
-                defaults={"name": item["name"]},
+        for defaults in roles_data:
+            role, role_created = Role.objects.get_or_create(
+                code=defaults["code"],
+                defaults={"name": defaults["name"]},
             )
-            role_map[item["code"]] = role
-            # 绑定权限：先清空再绑定，保证角色权限与配置一致
-            RolePermission.objects.filter(role=role).delete()
-            for perm_code in item["perms"]:
-                if perm_code in permission_map:
-                    RolePermission.objects.get_or_create(role=role, permission=permission_map[perm_code])
+            role_map[defaults["code"]] = role
+            # 已有角色的空权限也可能是管理员主动清空的结果。
+            if role_created:
+                role.permissions.add(*(permission_map[code] for code in defaults["perms"]))
 
         # 创建本地超管账号
         admin, created = User.objects.get_or_create(

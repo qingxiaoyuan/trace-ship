@@ -29,6 +29,7 @@ export const changelogEntries: ChangelogEntry[] = [
   {
     version: '2026.12.30', date: '2026-12-30',
     items: [
+      { category: 'fix', text: '系统升级或后端重启时，基础数据初始化不再用默认权限覆盖已有内置角色的设置。' },
       { category: 'fix', text: '用户管理保存后重新编辑会读取最新角色。预建的 LDAP 账号首次登录和已有账号再次登录都保留管理员设置。即使只授予归档管理员或清空普通角色，LDAP 或 OA 登录也不会补授“开发人员”。' },
     ],
   },

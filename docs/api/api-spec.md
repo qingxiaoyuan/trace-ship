@@ -305,7 +305,7 @@
 
 - **GET / POST** `/api/account/roles/`
 - **GET / PUT / PATCH / DELETE** `/api/account/roles/{id}/`
-- 仅超管。
+- 登录用户可读取角色。写入需超管或拥有 `system.role` 权限。
 
 **响应：**
 
@@ -331,7 +331,12 @@
 }
 ```
 
-写入时通过 `permission_ids`（UUID 列表）重新绑定权限。内置角色：`super_admin` / `developer` / `tester` / `auditor` / `viewer`。
+更新时通过 `permission_ids`（UUID 列表）替换角色权限，传入空数组清空权限，省略时保留原值。
+
+内置角色包括 `super_admin` / `developer` / `tester` / `auditor` / `viewer`。后端启动时先执行数据库迁移，再执行基础数据初始化命令 `init_base_data`。
+
+- `init_base_data` 补建缺失的权限和内置角色，仅为新建角色绑定默认权限。该命令不会给已有角色追加权限或覆盖已保存的设置，即使管理员已清空全部权限。
+- 数据库迁移可能单独调整授权。例如，从尚未执行 `account.0005` 的版本升级时，该迁移会为已有的 `super_admin` 角色补授 `system.notification`。已执行的迁移不会在正常重启时重复运行。
 
 ### 3.6 权限列表
 
