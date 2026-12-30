@@ -5,6 +5,7 @@ LDAP 动态配置模块测试
 成功/失败路径（通过注入 fake python-ldap 模块，不依赖真实 LDAP 服务）。
 """
 import sys
+from collections.abc import Iterator
 from types import ModuleType
 from unittest import mock
 
@@ -17,6 +18,7 @@ from apps.account.ldap_config import (
     test_ldap_connection,
 )
 from apps.account.models import User
+from apps.account.tests.helpers import get_user_row, precreate_ldap_user
 from apps.system.models import SystemConfig
 
 
@@ -275,7 +277,7 @@ def test_ldap_first_login_assigns_developer_role():
         username="ldap_new_user", password="", source="ldap", first_name="<研发部>张三", email="zs@example.com"
     )
     client = APIClient()
-    with mock.patch("apps.account.ldap_config.authenticate_ldap", return_value=ldap_user):
+    with mock.patch("apps.account.ldap_config.authenticate_ldap", return_value=(ldap_user, True)):
         response = client.post("/api/auth/login/", {"username": "ldap_new_user", "password": "anypass"})
     assert response.status_code == 200
     assert response.data["code"] == 0
@@ -286,8 +288,43 @@ def test_ldap_first_login_assigns_developer_role():
     assert UserRole.objects.filter(user=user, role=role).exists()
 
 
+@pytest.fixture
+def ldap_backend() -> Iterator[None]:
+    """模拟目录认证，保留生产代码从认证后端读取建号结果的过程。"""
+    class FakeBackend:
+        def get_or_build_user(self, username: str, ldap_user: object) -> tuple[User, bool]:
+            return User.objects.get_or_create(username=username.lower())
+
+        def authenticate(self, request: object, username: str, password: str) -> User:
+            user, _ = self.get_or_build_user(username, None)
+            return user
+
+    with (
+        mock.patch.dict("os.environ", {
+            "LDAP_SERVER_URI": "ldap://ldap.example.com",
+            "LDAP_USER_SEARCH_BASE": "ou=users,dc=example,dc=com",
+        }),
+        mock.patch("apps.account.ldap_config.settings"),
+        mock.patch("apps.account.ldap_config._load_ldap_modules",
+                   return_value=(_make_fake_ldap(), FakeBackend, mock.Mock())),
+    ):
+        yield
+
+
 @pytest.mark.django_db
-def test_ldap_repeated_login_idempotent():
+@pytest.mark.parametrize("role_codes", [[], ["tester"]])
+def test_precreated_ldap_first_login(ldap_backend: None, role_codes: list[str]) -> None:
+    """预建账号首次 LDAP 登录保持管理员设置，包括未分配角色。"""
+    user = precreate_ldap_user("ldap_precreated", role_codes)
+    response = APIClient().post("/api/auth/login/", {"username": user.username.upper(), "password": "anypass"})
+    assert response.status_code == 200
+    user.refresh_from_db()
+    assert user.last_login is not None
+    assert list(user.user_roles.values_list("role__code", flat=True)) == role_codes
+
+
+@pytest.mark.django_db
+def test_ldap_repeated_login_idempotent(ldap_backend: None) -> None:
     """
     测试重复 LDAP 登录不会重复建用户、重复绑角色
 
@@ -296,14 +333,16 @@ def test_ldap_repeated_login_idempotent():
     from apps.account.models import Role, UserRole
 
     Role.objects.create(name="开发人员", code="developer")
-    ldap_user = User.objects.create_user(username="ldap_repeat", password="", source="ldap", first_name="李四")
     client = APIClient()
-    with mock.patch("apps.account.ldap_config.authenticate_ldap", return_value=ldap_user):
-        for _ in range(2):
-            response = client.post("/api/auth/login/", {"username": "ldap_repeat", "password": "anypass"})
-            assert response.status_code == 200
-    assert User.objects.filter(username="ldap_repeat").count() == 1
-    assert UserRole.objects.filter(user=ldap_user).count() == 1
+    for username in ("ldap_repeat", "LDAP_REPEAT"):
+        response = client.post("/api/auth/login/", {"username": username, "password": "anypass"})
+        assert response.status_code == 200
+        user = User.objects.get(username__iexact=username)
+        assert UserRole.objects.filter(user=user).count() == 1
+    user.user_roles.all().delete()
+    response = client.post("/api/auth/login/", {"username": "LDAP_REPEAT", "password": "anypass"})
+    assert response.status_code == 200
+    assert not user.user_roles.exists()
 
 
 @pytest.mark.django_db
@@ -442,3 +481,26 @@ def test_search_ldap_user_disabled_returns_none():
     from apps.account.ldap_config import search_ldap_user
 
     assert search_ldap_user("zhangsan") is None
+
+
+@pytest.mark.django_db
+def test_ldap_login_preserves_archive_only_grant() -> None:
+    """只保留归档管理员后，再次登录和打开用户列表均不应恢复开发角色。"""
+    from apps.account.models import Role, UserRole
+
+    target = User.objects.create_user(username="archive_only", source="ldap")
+    developer = Role.objects.create(name="开发人员", code="developer")
+    UserRole.objects.create(user=target, role=developer)
+    admin = APIClient()
+    admin.force_authenticate(user=User.objects.create_user(username="admin", is_superuser=True))
+    response = admin.put(f"/api/account/users/{target.id}/", {
+        "username": target.username, "role_ids": [], "is_archive_admin": True,
+    }, format="json")
+    assert response.status_code == 200, response.data
+    assert not target.user_roles.exists()
+    with mock.patch("apps.account.ldap_config.authenticate_ldap", return_value=(target, False)):
+        login = APIClient().post("/api/auth/login/", {"username": target.username, "password": "anypass"})
+    assert login.status_code == 200
+    saved = get_user_row(admin, target.username)
+    assert saved["is_archive_admin"]
+    assert saved["roles"] == []

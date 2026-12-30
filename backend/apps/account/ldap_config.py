@@ -20,9 +20,12 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
+
+if TYPE_CHECKING:
+    from apps.account.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -178,23 +181,23 @@ def _load_ldap_modules() -> tuple[Any, Any, Any]:
     return ldap, LDAPBackend, LDAPSearch
 
 
-def authenticate_ldap(request: Any, username: str, password: str) -> Any | None:
+def authenticate_ldap(request: Any, username: str, password: str) -> "tuple[User | None, bool]":
     """
     使用当前生效的 LDAP 配置尝试认证用户
 
-    配置未启用、不完整或连接失败时返回 None（由调用方回退本地认证）。
+    配置未启用、不完整或连接失败时返回 (None, False)（由调用方回退本地认证）。
 
     Returns:
-        认证成功返回 Django User，否则返回 None
+        返回认证用户与本次是否新建账号，失败时返回 (None, False)
     """
     cfg = resolve_ldap_config()
     if not cfg["enabled"] or not cfg["server_uri"] or not cfg["user_search_base"]:
-        return None
+        return None, False
     try:
         ldap, LDAPBackend, LDAPSearch = _load_ldap_modules()
     except LdapConfigError as exc:
         logger.warning("LDAP 认证不可用：%s", exc)
-        return None
+        return None, False
 
     _apply_tls_options(ldap, cfg)
 
@@ -210,12 +213,21 @@ def authenticate_ldap(request: Any, username: str, password: str) -> Any | None:
     settings.AUTH_LDAP_USER_ATTR_MAP = {"first_name": "cn", "email": "mail"}
     settings.AUTH_LDAP_ALWAYS_UPDATE_USER = True
 
+    class LoginBackend(LDAPBackend):
+        # 直接沿用认证后端的账号匹配结果，避免按角色或上次登录时间猜测。
+        created = False
+
+        def get_or_build_user(self, username: str, ldap_user: Any) -> "tuple[User, bool]":
+            user, self.created = super().get_or_build_user(username, ldap_user)
+            return user, self.created
+
     try:
-        backend = LDAPBackend()
-        return backend.authenticate(request, username=username, password=password)
+        backend = LoginBackend()
+        user = backend.authenticate(request, username=username, password=password)
+        return user, user is not None and backend.created
     except Exception as exc:
         logger.warning("LDAP 认证失败：%s", exc)
-        return None
+        return None, False
 
 
 def search_ldap_user(username: str) -> dict[str, str] | None:

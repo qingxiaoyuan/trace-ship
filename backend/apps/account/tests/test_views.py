@@ -7,6 +7,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from apps.account.models import User
+from apps.account.tests.helpers import get_user_row
 
 
 @pytest.mark.django_db
@@ -376,3 +377,22 @@ def test_user_info_returns_permissions():
     response = client.get("/api/auth/user-info/")
     assert response.status_code == 200
     assert "system.user" in response.data["data"]["permissions"]
+
+
+@pytest.mark.django_db
+def test_replace_developer_role() -> None:
+    """管理员改授其他角色后，重新打开用户列表不再显示开发人员。"""
+    from apps.account.models import Role, UserRole
+
+    client = APIClient()
+    client.force_authenticate(user=_make_user("admin", is_superuser=True))
+    target = _make_user("target")
+    developer = Role.objects.create(name="开发人员", code="developer")
+    tester = Role.objects.create(name="测试人员", code="tester")
+    UserRole.objects.create(user=target, role=developer)
+    response = client.put(f"/api/account/users/{target.id}/", {
+        "username": target.username, "role_ids": [str(tester.id)],
+    }, format="json")
+    assert response.status_code == 200, response.data
+    saved = get_user_row(client, target.username)
+    assert [role["code"] for role in saved["roles"]] == ["tester"]

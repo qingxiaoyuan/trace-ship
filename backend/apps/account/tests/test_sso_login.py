@@ -12,6 +12,7 @@ import requests
 from rest_framework.test import APIClient
 
 from apps.account.models import Role, User
+from apps.account.tests.helpers import precreate_ldap_user
 from apps.system.models import SystemConfig
 
 VERIFY_URL = "http://oa.example.com/api/v1/sso/traceship/verify-token"
@@ -123,6 +124,7 @@ def test_sso_login_reuses_existing_user(developer_role):
 
     assert response.status_code == 200
     assert User.objects.filter(username__iexact="TH2005070101").count() == 1
+    assert not User.objects.get(username="th2005070101").user_roles.exists()
 
 
 @pytest.mark.django_db
@@ -349,3 +351,22 @@ def test_sso_config_returns_verify_url_when_fallback_on():
     assert response.status_code == 200
     assert response.data["data"]["frontend_fallback_enabled"] is True
     assert response.data["data"]["verify_url"] == VERIFY_URL
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("role_codes", [[], ["tester"]])
+@pytest.mark.parametrize("trusted", [False, True], ids=["verify", "trusted"])
+def test_precreated_ldap_first_sso_login(role_codes: list[str], trusted: bool) -> None:
+    """预建账号首次从 OA 验票或兜底入口登录时均保留原授权。"""
+    user = precreate_ldap_user("th2005070101", role_codes)
+    with mock.patch("apps.account.ldap_config.search_ldap_user", return_value=None):
+        if trusted:
+            _enable_frontend_fallback()
+            response = APIClient().post(TRUSTED_URL, {"user_id": user.username.upper(), "user_name": "张三"})
+        else:
+            with mock.patch("apps.account.sso.requests.post", _mock_verify(_success_payload())):
+                response = APIClient().post(SSO_URL, {"token": "sso_precreated"})
+    assert response.status_code == 200
+    user.refresh_from_db()
+    assert user.last_login is not None
+    assert list(user.user_roles.values_list("role__code", flat=True)) == role_codes
