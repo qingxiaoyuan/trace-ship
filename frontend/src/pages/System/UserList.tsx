@@ -138,7 +138,8 @@ export default function SystemUserList() {
     },
     onSuccess: () => {
       message.success('保存成功');
-      queryClient.invalidateQueries({ queryKey: ['account-users'] });
+      // 编辑表单直接读取列表行，保存后先清除旧行，避免刷新期间重新提交旧授权。
+      queryClient.resetQueries({ queryKey: ['account-users'] });
       setView('list');
       setSaving(false);
     },
@@ -220,7 +221,9 @@ export default function SystemUserList() {
             {isEdit ? '编辑用户' : '新增用户'}
           </h1>
           <p className="mt-1 text-[13px] text-slate-500">
-            创建本地账号并分配角色，LDAP 账号在首次登录时自动同步
+            {isLdap
+              ? 'LDAP 账号登录时保留这里设置的角色，留空也不会自动授予开发人员角色。'
+              : '管理本地账号资料与角色，也可选择 LDAP 来源预建账号。'}
           </p>
         </div>
 
@@ -407,6 +410,7 @@ export default function SystemUserList() {
                       <button
                         key={role.id}
                         type="button"
+                        aria-pressed={checked}
                         onClick={() => toggleRole(role.id)}
                         className={[
                           'flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors',

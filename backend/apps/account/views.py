@@ -18,7 +18,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.account.models import Permission, Role, User, UserRole
+from apps.account.models import Permission, Role, User
 from apps.account.serializers import (
     LoginSerializer,
     PermissionSerializer,
@@ -30,6 +30,7 @@ from apps.account.serializers import (
     UserInfoSerializer,
     UserSerializer,
 )
+from apps.account.services import initialize_login_roles
 from utils.download_access import can_download_files
 from utils.permissions import HasPermission
 from utils.response import error_response, success_response
@@ -133,7 +134,7 @@ class AuthViewSet(viewsets.GenericViewSet):
         from apps.account.ldap_config import authenticate_ldap, parse_ldap_display_name
 
         try:
-            ldap_user = authenticate_ldap(request, username, password)
+            ldap_user, created = authenticate_ldap(request, username, password)
             if ldap_user and isinstance(ldap_user, User):
                 # django-auth-ldap 已完成建用户（username 按 iexact 匹配、统一小写落库），
                 # 此处仅同步附加字段，切勿再按原始输入 get_or_create，否则大小写差异会产生重复用户
@@ -144,11 +145,7 @@ class AuthViewSet(viewsets.GenericViewSet):
                 ldap_user.department = department
                 ldap_user.last_login = timezone.now()
                 ldap_user.save(update_fields=["source", "nickname", "department", "last_login"])
-                # LDAP 用户没有任何角色时默认赋予开发人员角色
-                if not ldap_user.user_roles.exists():
-                    developer_role = Role.objects.filter(code="developer").first()
-                    if developer_role:
-                        UserRole.objects.get_or_create(user=ldap_user, role=developer_role)
+                initialize_login_roles(ldap_user, created=created)
                 user = ldap_user
         except Exception as e:
             error_msg = str(e)
@@ -302,6 +299,7 @@ class AuthViewSet(viewsets.GenericViewSet):
 
         # 3. 按 iexact 查找避免大小写重复用户；首次 SSO 自动开通（与 LDAP 登录语义一致）
         user = User.objects.filter(username__iexact=user_id).first()
+        created = user is None
         if user is not None:
             # 本地账号不允许被 SSO 静默接管（无密码校验环节，存在账号接管风险）
             if user.source == "local":
@@ -331,11 +329,7 @@ class AuthViewSet(viewsets.GenericViewSet):
         user.last_login = timezone.now()
         user.save()
 
-        # 新用户没有任何角色时默认赋予开发人员角色
-        if not user.user_roles.exists():
-            developer_role = Role.objects.filter(code="developer").first()
-            if developer_role:
-                UserRole.objects.get_or_create(user=user, role=developer_role)
+        initialize_login_roles(user, created=created)
 
         # 生成 JWT Token
         refresh = RefreshToken.for_user(user)
